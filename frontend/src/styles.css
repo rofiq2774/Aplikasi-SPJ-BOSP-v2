@@ -1599,8 +1599,8 @@ textarea {
 }
 
 .sidebar-brand {
-  min-height: 62px;
-  padding: 12px 14px;
+  min-height: 52px;
+  padding: 8px 14px;
   gap: 10px;
   border-bottom-color: #e3e6eb;
 }

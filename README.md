@@ -43,7 +43,7 @@ Aplikasi desktop untuk membantu sekolah mengelola data transaksi BOSP, menyiapka
 ### Alur penggunaan
 
 1. **Hubungkan ARKAS.** Pada Data BKU atau Referensi Kegiatan, pilih database ARKAS saat diminta. Lokasinya disimpan dan dapat diubah melalui tombol **Ubah Database**.
-2. **Sinkronkan konteks.** Pilih tahun anggaran, sumber dana, dan anggaran yang ingin disinkronkan. Pilihan sinkron BKU dapat mempertahankan, memperbarui, atau mengganti data pada konteks tersebut; konteks lain tidak ikut diubah.
+2. **Sinkronkan konteks.** Pilih tahun anggaran, sumber dana, dan anggaran yang ingin disinkronkan. Pilihan sinkron BKU dapat mempertahankan, memperbarui, atau mengganti data pada konteks tersebut; konteks lain tidak ikut diubah. Jika NTPN pajak masih kosong di aplikasi, nilainya akan dilengkapi dari ARKAS saat sinkron tanpa menimpa data pajak lainnya.
 3. **Filter data.** Gunakan filter tahun/sumber dana/anggaran pada Data BKU dan Daftar SPJ, serta filter tahun/sumber dana pada Referensi Kegiatan. Data lama yang belum memiliki metadata tetap tersedia pada pilihan **Belum ditentukan**.
 4. **Lengkapi SPJ.** Buka menu Daftar SPJ, pilih data yang akan dilengkapi, lalu isi informasi dan bukti pendukung yang belum tersedia.
 5. **Unduh dokumen.** Setelah data SPJ lengkap, gunakan tindakan unduh pada aplikasi untuk membuat dokumen SPJ.
@@ -97,6 +97,16 @@ npm start
 
 Perintah tersebut menjalankan Vite dan Electron. Electron menjalankan backend Python sebagai proses anak; backend memilih port lokal secara dinamis. Karena itu, backend tidak menggunakan port tetap `8000`.
 
+### Melihat struktur database ARKAS
+
+Gunakan skrip berikut untuk mengekspor tabel, kolom, indeks, foreign key, view, trigger, dan SQL pembentuk objek database ke file teks:
+
+```powershell
+node frontend\lihat-struktur-arkas.cjs "C:\path\ke\database-arkas.db"
+```
+
+Secara default, hasil disimpan di folder database dengan nama `<nama-database>-struktur.txt` (contoh: `database-arkas-struktur.txt`). Lokasi/nama keluaran dapat diberikan sebagai argumen kedua; gunakan ekstensi `.txt`. Skrip membaca database dalam mode read-only dan mendukung SQLite maupun SQLCipher. Untuk database dengan kunci khusus, atur variabel lingkungan `ARKAS_DB_KEY` sebelum menjalankan skrip.
+
 ### Build aplikasi
 
 Pada Windows, setelah persyaratan dan dependensi di atas tersedia, jalankan dari direktori utama:
@@ -137,6 +147,7 @@ frontend/
   index.js            Proses utama Electron
   preload.js          Jembatan API aman antara Electron dan antarmuka
   arkasReader.cjs     Pembaca database ARKAS untuk proses utama Electron
+  lihat-struktur-arkas.cjs  Utilitas untuk melihat skema database ARKAS
   Index.html          Dokumen HTML aplikasi
   src/
     app.js            Antarmuka dan alur aplikasi

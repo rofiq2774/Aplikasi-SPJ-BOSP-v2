@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "1.4.3",
+  "version": "1.4.5",
   "main": "index.js",
   "scripts": {
     "dev": "vite",

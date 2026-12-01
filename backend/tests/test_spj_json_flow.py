@@ -463,6 +463,58 @@ def test_arkas_tax_sync_preserves_existing_taxes_in_keep_mode(spj_client):
     assert duplicate_receipt_rows[0]["nominal_wajib_disetor"] == 18000
 
 
+def test_arkas_tax_sync_backfills_missing_ntpn_in_keep_mode(spj_client):
+    tax = {
+        "arkas_id": "arkas-tax-ntpn-backfill",
+        "tanggal": "2026-03-12",
+        "no_bukti": "BPU-NT-01",
+        "uraian": "Belanja jasa pemeliharaan",
+        "jenis_pajak": "PPh 23",
+        "nominal_pajak": 20000,
+        "nominal_wajib_disetor": 15000,
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "source_fund_name": "BOSP Reguler",
+        "budget_id": "budget-1",
+        "budget_name": "Anggaran 2026",
+    }
+
+    created = spj_client.post(
+        "/api/transaksi/import-arkas",
+        json={"mode": "keep", "transaksi": [], "pajak": [tax]},
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["saved_tax_count"] == 1
+
+    synced = spj_client.post(
+        "/api/transaksi/import-arkas",
+        json={
+            "mode": "keep",
+            "transaksi": [],
+            "pajak": [{**tax, "ntpn": "NTPN-ARKAS-001"}],
+        },
+    )
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["updated_tax_count"] == 1
+
+    result = spj_client.get(
+        "/api/rekap-pajak",
+        params={
+            "fiscal_year": "2026",
+            "source_fund_id": "1",
+            "budget_id": "budget-1",
+        },
+    )
+    assert result.status_code == 200, result.text
+    row = next(
+        item
+        for item in result.json()["data"]
+        if item["arkas_id"] == "arkas-tax-ntpn-backfill"
+    )
+    assert row["ntpn"] == "NTPN-ARKAS-001"
+    assert row["nominal_wajib_disetor"] == 0
+
+
 def test_spj_data_returns_json_and_valid_payload(spj_client):
     res = spj_client.get("/api/kwitansi/1/spj-data")
     assert res.status_code == 200, res.text

@@ -4,7 +4,71 @@ import { createRequire } from "node:module";
 import { getTandaTerimaTaxField } from "../src/spjConfig.js";
 
 const require = createRequire(import.meta.url);
-const { mapTaxRecapRow, normalizeFilters } = require("../arkasReader.cjs");
+const {
+  buildTaxRecapQuery,
+  mapTaxRecapRow,
+  normalizeFilters,
+} = require("../arkasReader.cjs");
+
+const taxSchema = {
+  kas_umum: [
+    "id_kas_umum",
+    "id_kas_nota",
+    "parent_id_kas_umum",
+    "id_ref_bku",
+    "id_anggaran",
+    "tanggal_transaksi",
+    "no_bukti",
+    "uraian",
+    "uraian_pajak",
+    "saldo",
+    "is_sspd",
+    "soft_delete",
+    "status_bku",
+    "last_update",
+  ],
+  kas_umum_nota_pajak: ["id_kas_nota", "ntpn", "soft_delete", "last_update"],
+  kas_umum_nota: ["id_kas_nota", "is_beli_di_siplah", "soft_delete"],
+  anggaran: [
+    "id_anggaran",
+    "tahun_anggaran",
+    "id_ref_sumber_dana",
+    "soft_delete",
+    "is_approve",
+    "is_revisi",
+    "is_aktif",
+  ],
+  ref_sumber_dana: ["id_ref_sumber_dana", "nama_sumber_dana"],
+};
+
+function createTaxSchemaDb() {
+  const queries = [];
+  return {
+    queries,
+    query(sql, parameters = []) {
+      if (sql.includes("sqlite_master")) {
+        const tableName = parameters[0].toLowerCase();
+        return taxSchema[tableName] ? [{ name: tableName }] : [];
+      }
+      if (sql.startsWith("PRAGMA table_info")) {
+        const tableName = sql.match(/"([^"]+)"/)[1].toLowerCase();
+        return (taxSchema[tableName] || []).map((name) => ({ name }));
+      }
+      queries.push({ sql, parameters });
+      return [];
+    },
+  };
+}
+
+test("selects NTPN from the ARKAS tax-note join", () => {
+  const db = createTaxSchemaDb();
+  buildTaxRecapQuery(db, { fiscalYear: 2026 });
+
+  const query = db.queries[0].sql;
+  assert.match(query, /ntpn_row\."ntpn" AS "ntpn"/);
+  assert.doesNotMatch(query, /setoran\."ntpn"/);
+  assert.match(query, /ntpn_row\."id_kas_nota" = parent\."id_kas_nota"/);
+});
 
 test("maps ARKAS tax rows to tax recap fields and extracts stated rates", () => {
   const row = mapTaxRecapRow({

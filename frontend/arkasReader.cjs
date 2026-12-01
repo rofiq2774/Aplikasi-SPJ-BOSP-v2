@@ -93,6 +93,58 @@ function openDatabase(sqlite, virtualPath, encrypted) {
   }
 }
 
+function quoteIdentifier(identifier) {
+  return `"${String(identifier).replaceAll('"', '""')}"`;
+}
+
+async function readArkasSchema(databasePath) {
+  sqliteInitialization ||= initSQLite();
+  const sqlite = await sqliteInitialization;
+  const module = sqlite.getModule();
+  const virtualPath = `/arkas-schema-${randomUUID()}.db`;
+  const encrypted = !isStandardSqliteDatabase(databasePath);
+  let db;
+  try {
+    module.FS.writeFile(virtualPath, fs.readFileSync(databasePath));
+    db = openDatabase(sqlite, virtualPath, encrypted);
+    return db
+      .query(
+        `SELECT type, name, tbl_name AS tableName, sql
+           FROM sqlite_master
+          WHERE type IN ('table', 'view', 'index', 'trigger')
+            AND name NOT LIKE 'sqlite_%'
+          ORDER BY type, name`,
+      )
+      .map((schemaObject) => {
+        const object = { ...schemaObject };
+        if (object.type === "table" || object.type === "view") {
+          const table = quoteIdentifier(object.name);
+          object.columns = db.query(`PRAGMA table_info(${table})`);
+          if (object.type === "table") {
+            object.foreignKeys = db.query(`PRAGMA foreign_key_list(${table})`);
+            object.indexes = db
+              .query(`PRAGMA index_list(${table})`)
+              .map((index) => ({
+                ...index,
+                columns: db.query(
+                  `PRAGMA index_info(${quoteIdentifier(index.name)})`,
+                ),
+              }));
+          }
+        }
+        return object;
+      });
+  } finally {
+    try {
+      db?.close();
+    } finally {
+      if (module.FS.analyzePath(virtualPath).exists) {
+        module.FS.unlink(virtualPath);
+      }
+    }
+  }
+}
+
 function formatDate(value) {
   if (value === null || value === undefined || value === "") return "";
   const text = String(value).trim();
@@ -603,7 +655,7 @@ function buildTaxRecapQuery(db, filters) {
 
   const fields = [
     'tax."id_kas_umum" AS "idKasUmum"',
-    `${updatedAtExpression("tax", kasColumns)} AS "sourceUpdatedAt"`,
+    `MAX(${updatedAtExpression("tax", kasColumns)}, ntpn_row."last_update") AS "sourceUpdatedAt"`,
     'tax."tanggal_transaksi" AS "tanggalTransaksi"',
     'tax."no_bukti" AS "noBukti"',
     'tax."uraian" AS "uraianPajak"',
@@ -625,7 +677,7 @@ function buildTaxRecapQuery(db, filters) {
     'a."id_ref_sumber_dana" AS "sourceFundId"',
     'rsd."nama_sumber_dana" AS "sourceFundName"',
     'a."id_anggaran" AS "budgetId"',
-    'ntpn."ntpn" AS "ntpn"',
+    'ntpn_row."ntpn" AS "ntpn"',
     selectColumn("tax", "is_ppn", "isPpn", kasColumns),
     selectColumn("tax", "is_pph_21", "isPph21", kasColumns),
     selectColumn("tax", "is_pph_22", "isPph22", kasColumns),
@@ -692,11 +744,12 @@ function buildTaxRecapQuery(db, filters) {
          ON setoran."parent_id_kas_umum" = tax."parent_id_kas_umum"
         AND setoran."jenisPajak" = trim(replace(tax."uraian", 'Terima ', ''))
        LEFT JOIN (
-         SELECT "id_kas_nota", group_concat(DISTINCT "ntpn") AS "ntpn"
+         SELECT "id_kas_nota", group_concat(DISTINCT "ntpn") AS "ntpn",
+                MAX("last_update") AS "last_update"
            FROM "kas_umum_nota_pajak"
           WHERE "soft_delete" = 0
           GROUP BY "id_kas_nota"
-       ) ntpn ON ntpn."id_kas_nota" = tax."id_kas_nota"
+       ) ntpn_row ON ntpn_row."id_kas_nota" = parent."id_kas_nota"
        WHERE ${predicates.join("\n         AND ")}
        ORDER BY parent."no_bukti" COLLATE NOCASE ASC,
                 tax."id_kas_umum" ASC`,
@@ -1167,6 +1220,7 @@ async function readArkasContexts(databasePath) {
 }
 
 module.exports = {
+  readArkasSchema,
   readArkasActivities,
   readArkasActivityContexts,
   readArkasReferenceBarang,
@@ -1178,6 +1232,7 @@ module.exports = {
   mapTaxRecapRow,
   normalizeFilters,
   buildQuery,
+  buildTaxRecapQuery,
   buildActivitiesQuery,
   buildArkasActivityContextsQuery,
   buildArkasReferenceBarangQuery,

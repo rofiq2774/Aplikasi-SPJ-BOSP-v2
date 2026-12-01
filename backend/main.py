@@ -2795,6 +2795,7 @@ async def import_arkas_transactions(
         transactions_to_update = []
         taxes_to_insert = []
         taxes_to_update = []
+        taxes_to_backfill_ntpn = []
 
         if data.mode == "replace_all":
             deleted_count = len(current_rows)
@@ -2909,6 +2910,11 @@ async def import_arkas_transactions(
 
             if data.mode == "replace_all" or existing_tax is None:
                 taxes_to_insert.append(item)
+            elif (
+                not (existing_tax.ntpn or "").strip()
+                and (item.ntpn or "").strip()
+            ):
+                taxes_to_backfill_ntpn.append((existing_tax, item))
             elif data.mode == "keep":
                 skipped_count += 1
             elif source_timestamp_is_newer(item.source_updated_at, existing_tax):
@@ -2937,6 +2943,9 @@ async def import_arkas_transactions(
         for existing, item in taxes_to_update:
             for field, value in tax_values(item).items():
                 setattr(existing, field, value)
+        for existing, item in taxes_to_backfill_ntpn:
+            existing.ntpn = item.ntpn.strip()
+            existing.nominal_wajib_disetor = 0
 
         source_groups = defaultdict(list)
         changed_transactions = [
@@ -3067,7 +3076,7 @@ async def import_arkas_transactions(
 
         saved_count = len(transactions_to_insert)
         updated_count = len(transactions_to_update)
-        updated_tax_count = len(taxes_to_update)
+        updated_tax_count = len(taxes_to_update) + len(taxes_to_backfill_ntpn)
         if (
             saved_count
             or updated_count

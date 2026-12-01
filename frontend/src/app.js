@@ -7,6 +7,7 @@ import {
   getTandaTerimaTaxField,
   JENIS_BELANJA_SPJ,
 } from "./spjConfig.js";
+import { parseTanggalToDate } from "./dateUtils.mjs";
 
 // ===================== BACKEND BASE URL (child_process) =====================
 // Backend TIDAK lagi dilayani oleh "servis localhost" statis (port 8000).
@@ -1043,7 +1044,7 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
     await loadRekapPajak();
     const modeDescription = {
       replace_all: "Data pada konteks terpilih diganti",
-      keep: "Data yang sudah ada dipertahankan; hanya item baru ditambahkan",
+      keep: "Data lama dipertahankan; NTPN kosong dilengkapi dari ARKAS",
       update: "Hanya item dengan waktu update ARKAS yang lebih baru diperbarui",
     }[mode];
     showToast(
@@ -3846,17 +3847,6 @@ function renderBKUResult(filteredData = null, isExtractMode = false) {
     tbody.insertAdjacentHTML("beforeend", row);
   });
   updateBkuBulkDeleteButton(dataToRender);
-}
-
-function parseTanggalToDate(value) {
-  if (!value) return null;
-  const parts = value.split("-");
-  if (parts.length !== 3) return null;
-
-  const [dd, mm, yyyy] = parts.map(Number);
-  const d = new Date(yyyy, mm - 1, dd);
-
-  return isNaN(d.getTime()) ? null : d;
 }
 
 function formatTanggalID(value) {

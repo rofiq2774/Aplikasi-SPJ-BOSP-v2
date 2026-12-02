@@ -1675,7 +1675,61 @@ function updateDraftRkasUnitPrice(itemIndex, value) {
   if (!item) return;
   item.unit_price = value === "" ? null : Number(value);
   draftRkasDirty = true;
+  updateDraftRkasPriceValidation(itemIndex);
   updateDraftRkasTotals();
+}
+
+function draftRkasPriceError(item) {
+  const lowest = Number(item.harga_terendah) || 0;
+  const highest = Number(item.harga_tertinggi) || 0;
+  if (lowest > 0 && highest > 0 && lowest > highest) {
+    return "Rentang harga referensi tidak valid.";
+  }
+  if (
+    item.unit_price === null ||
+    item.unit_price === undefined ||
+    item.unit_price === ""
+  ) {
+    return "";
+  }
+  const price = Number(item.unit_price);
+  if (!Number.isFinite(price) || price < 0) {
+    return "Harga satuan harus berupa angka nol atau lebih.";
+  }
+  if (lowest > 0 && price < lowest) {
+    return `Harga satuan di bawah minimal ${formatRupiah(lowest)}.`;
+  }
+  if (highest > 0 && price > highest) {
+    return `Harga satuan melebihi maksimal ${formatRupiah(highest)}.`;
+  }
+  return "";
+}
+
+function updateDraftRkasPriceValidation(itemIndex) {
+  const item = draftRkasItems[itemIndex];
+  if (!item) return;
+  const error = draftRkasPriceError(item);
+  const input = document.getElementById(`draft-rkas-price-${itemIndex}`);
+  const errorElement = document.getElementById(
+    `draft-rkas-price-error-${itemIndex}`,
+  );
+  if (input) {
+    input.classList.toggle("is-invalid", Boolean(error));
+    input.setAttribute("aria-invalid", String(Boolean(error)));
+  }
+  if (errorElement) {
+    errorElement.textContent = error;
+    errorElement.hidden = !error;
+  }
+  const saveButton = document.getElementById("draft-rkas-save-button");
+  if (saveButton) {
+    saveButton.disabled = draftRkasItems.some((draftItem) =>
+      draftRkasPriceError(draftItem),
+    );
+    saveButton.title = saveButton.disabled
+      ? "Perbaiki harga yang ditandai merah sebelum menyimpan."
+      : "";
+  }
 }
 
 function updateDraftRkasText(itemIndex, field, value) {
@@ -1876,6 +1930,7 @@ function renderDraftRkas() {
   const rows = draftRkasItems
     .map((item, itemIndex) => {
       const activityName = String(item.activity_name || "");
+      const priceError = draftRkasPriceError(item);
       return `
         <tr>
           <td>
@@ -1901,11 +1956,14 @@ function renderDraftRkas() {
           ).join("")}
           <td class="draft-rkas-unit">${escapeSpjFormValue(item.satuan || "")}</td>
           <td class="draft-rkas-price-cell">
-            <input class="draft-rkas-control draft-rkas-price" type="number" min="${Number(item.harga_terendah) > 0 ? Number(item.harga_terendah) : 0}" max="${Number(item.harga_tertinggi) > 0 ? Number(item.harga_tertinggi) : ""}" step="any"
+            <input id="draft-rkas-price-${itemIndex}" class="draft-rkas-control draft-rkas-price${priceError ? " is-invalid" : ""}" type="number" min="${Number(item.harga_terendah) > 0 ? Number(item.harga_terendah) : 0}" max="${Number(item.harga_tertinggi) > 0 ? Number(item.harga_tertinggi) : ""}" step="any"
               aria-label="Harga satuan ${escapeSpjFormValue(item.nama_barang || "")}"
+              aria-invalid="${Boolean(priceError)}"
+              aria-describedby="draft-rkas-price-error-${itemIndex}"
               value="${item.unit_price ?? ""}"
               oninput="updateDraftRkasUnitPrice(${itemIndex},this.value)">
             <small>${draftRkasPriceHint(item)}</small>
+            <small id="draft-rkas-price-error-${itemIndex}" class="draft-rkas-price-error"${priceError ? "" : " hidden"}>${escapeSpjFormValue(priceError)}</small>
           </td>
           <td id="draft-rkas-amount-${itemIndex}" class="draft-rkas-amount">${formatRupiah(draftRkasLineAmount(item))}</td>
           <td class="draft-rkas-action"><button class="btn btn-danger btn-sm" onclick="removeDraftRkasItem(${itemIndex})">Hapus</button></td>
@@ -1937,6 +1995,15 @@ function renderDraftRkas() {
         </tr></tfoot>
       </table>
     </div>`;
+  const saveButton = document.getElementById("draft-rkas-save-button");
+  if (saveButton) {
+    saveButton.disabled = draftRkasItems.some((item) =>
+      draftRkasPriceError(item),
+    );
+    saveButton.title = saveButton.disabled
+      ? "Perbaiki harga yang ditandai merah sebelum menyimpan."
+      : "";
+  }
   updateDraftRkasTotals();
 }
 
@@ -1998,23 +2065,6 @@ async function saveDraftRkas() {
       item.unit_price === null || item.unit_price === ""
         ? null
         : Number(item.unit_price);
-    if (unitPrice !== null && (!Number.isFinite(unitPrice) || unitPrice < 0)) {
-      showToast("Warning!", "Harga satuan harus berupa angka nol atau lebih.");
-      return;
-    }
-    const lowest = Number(item.harga_terendah) || 0;
-    const highest = Number(item.harga_tertinggi) || 0;
-    if (
-      unitPrice !== null &&
-      ((lowest > 0 && unitPrice < lowest) ||
-        (highest > 0 && unitPrice > highest))
-    ) {
-      showToast(
-        "Warning!",
-        `${item.nama_barang}: harga satuan harus sesuai ${draftRkasPriceHint(item).toLowerCase()}.`,
-      );
-      return;
-    }
     items.push({
       master_barang_arkas_id: item.master_barang_arkas_id,
       activity_name: item.activity_name || "",
@@ -8776,7 +8826,7 @@ function initApp() {
                             </select>
                         </div>
                         <button class="btn btn-primary" onclick="switchTab('master-barang')">+ Tambah Barang</button>
-                        <button class="btn btn-success" onclick="saveDraftRkas()">${iconSvg("save", 15)} Simpan Draft</button>
+                        <button id="draft-rkas-save-button" class="btn btn-success" onclick="saveDraftRkas()">${iconSvg("save", 15)} Simpan Draft</button>
                     </div>
                 </div>
                 <div class="draft-rkas-summary">

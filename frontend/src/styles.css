@@ -2469,6 +2469,25 @@ tbody tr:hover td {
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
 }
 
+.draft-rkas-table .draft-rkas-control.is-invalid,
+.draft-rkas-table .draft-rkas-control.is-invalid:focus {
+  border-color: #dc2626;
+  background: #fff7f7;
+  color: #b91c1c;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.12);
+}
+
+.draft-rkas-table .draft-rkas-price-cell .draft-rkas-price-error {
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.draft-rkas-table .draft-rkas-price-cell .draft-rkas-price-error[hidden] {
+  display: none;
+}
+
 .draft-rkas-table .draft-rkas-volume,
 .draft-rkas-table .draft-rkas-price {
   text-align: right;

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 
 from database import Base
 
@@ -216,6 +216,7 @@ class RkasAnggaran(Base):
     source_fund_name = Column(String, nullable=False, default="")
     budget_id = Column(String, nullable=False)
     revision = Column(Integer, nullable=False, default=0)
+    pagu = Column(Float, nullable=False, default=0)
     synced_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
@@ -248,6 +249,33 @@ class RkasItem(Base):
     unit_price = Column(Float, nullable=False, default=0)
     amount = Column(Float, nullable=False, default=0)
     synced_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class DraftRkasItem(Base):
+    """Draft belanja yang mengacu pada item referensi ARKAS."""
+
+    __tablename__ = "draft_rkas_item"
+    __table_args__ = (
+        UniqueConstraint(
+            "rkas_anggaran_id",
+            "master_barang_arkas_id",
+            name="uq_draft_rkas_item_scope_reference",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    rkas_anggaran_id = Column(
+        Integer, ForeignKey("rkas_anggaran.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    master_barang_arkas_id = Column(
+        Integer, ForeignKey("master_barang_arkas.id", ondelete="RESTRICT"), nullable=False
+    )
+    activity_name = Column(String, nullable=False, default="")
+    explanation = Column(Text, nullable=False, default="")
+    monthly_volumes = Column(JSON, nullable=False, default=list)
+    unit_price = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class MasterRekeningBelanja(Base):

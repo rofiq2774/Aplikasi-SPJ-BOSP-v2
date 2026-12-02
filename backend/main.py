@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -54,8 +55,9 @@ from starlette.middleware.cors import CORSMiddleware
 # 3. Local Application Imports
 from database import BASE_DIR, AsyncSessionLocal, Base, engine, get_db
 from models import (
-    IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan, MasterKegiatanArkas,
-    MasterRekeningBelanja, Pengaturan, RekapPajak, RkasAnggaran, RkasItem, Transaksi
+    DraftRkasItem, IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan,
+    MasterKegiatanArkas, MasterRekeningBelanja, Pengaturan, RekapPajak, RkasAnggaran,
+    RkasItem, Transaksi
 )
 _migrated = False
 
@@ -450,11 +452,27 @@ class RkasContextRequest(BaseModel):
     source_fund_name: str = ""
     budget_id: str
     revision: int = 0
+    pagu: float = 0
     items: List[RkasItemRequest] = []
 
 
 class RkasSyncRequest(BaseModel):
     data: List[RkasContextRequest]
+
+
+class DraftRkasItemRequest(BaseModel):
+    master_barang_arkas_id: int
+    activity_name: str = ""
+    explanation: str = ""
+    monthly_volumes: List[float]
+    unit_price: Optional[float] = None
+
+
+class DraftRkasRequest(BaseModel):
+    fiscal_year: int
+    source_fund_id: str
+    budget_id: str
+    items: List[DraftRkasItemRequest] = []
 
 
 class KwitansiRequest(BaseModel):
@@ -4051,6 +4069,11 @@ async def sync_rkas_data(
         )
     if len(set(incoming_keys)) != len(incoming_keys):
         raise HTTPException(status_code=400, detail="Data RKAS berisi anggaran duplikat.")
+    if any(not math.isfinite(item.pagu) or item.pagu < 0 for item in request.data):
+        raise HTTPException(
+            status_code=400,
+            detail="Pagu RKAS harus berupa angka yang tidak negatif.",
+        )
     if any(
         not item.item_id.strip() or item.month < 1 or item.month > 12
         for context in request.data
@@ -4104,6 +4127,7 @@ async def sync_rkas_data(
 
             context.source_fund_name = incoming.source_fund_name.strip()
             context.revision = incoming.revision
+            context.pagu = incoming.pagu
             db.add_all([
                 RkasItem(
                     rkas_anggaran_id=context.id,
@@ -4159,6 +4183,7 @@ async def get_rkas_contexts(db: AsyncSession = Depends(get_db)):
                 "source_fund_name": item.source_fund_name,
                 "budget_id": item.budget_id,
                 "revision": item.revision,
+                "pagu": item.pagu,
                 "revision_label": format_rkas_revision(item.revision),
             }
             for item in result.scalars().all()
@@ -4203,6 +4228,7 @@ async def get_rkas_items(
             "source_fund_name": context.source_fund_name,
             "budget_id": context.budget_id,
             "revision": context.revision,
+            "pagu": context.pagu,
             "revision_label": format_rkas_revision(context.revision),
         },
         "data": [
@@ -4222,6 +4248,176 @@ async def get_rkas_items(
             for item in items_result.scalars().all()
         ],
     }
+
+
+@api_router.get("/rkas/draft/items")
+async def get_draft_rkas_items(
+    fiscal_year: int,
+    source_fund_id: str,
+    budget_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    context_result = await db.execute(
+        select(RkasAnggaran).where(
+            RkasAnggaran.fiscal_year == fiscal_year,
+            RkasAnggaran.source_fund_id == source_fund_id,
+            RkasAnggaran.budget_id == budget_id,
+        )
+    )
+    context = context_result.scalar_one_or_none()
+    if context is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Data RKAS belum tersinkron ke database aplikasi.",
+        )
+
+    result = await db.execute(
+        select(DraftRkasItem, MasterBarangArkas)
+        .join(
+            MasterBarangArkas,
+            DraftRkasItem.master_barang_arkas_id == MasterBarangArkas.id,
+        )
+        .where(DraftRkasItem.rkas_anggaran_id == context.id)
+        .order_by(DraftRkasItem.id)
+    )
+    return {
+        "status": "success",
+        "data": [
+            {
+                "master_barang_arkas_id": draft.master_barang_arkas_id,
+                "kode_rekening": reference.kode_rekening,
+                "nama_barang": reference.nama_barang,
+                "satuan": reference.satuan,
+                "harga_terendah": reference.harga_terendah,
+                "harga_tertinggi": reference.harga_tertinggi,
+                "activity_name": draft.activity_name,
+                "explanation": draft.explanation,
+                "monthly_volumes": draft.monthly_volumes,
+                "unit_price": draft.unit_price,
+            }
+            for draft, reference in result.all()
+        ],
+    }
+
+
+@api_router.put("/rkas/draft/items")
+async def save_draft_rkas_items(
+    request: DraftRkasRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    if not request.source_fund_id.strip() or not request.budget_id.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Sumber dana dan anggaran RKAS wajib dipilih.",
+        )
+    context_result = await db.execute(
+        select(RkasAnggaran).where(
+            RkasAnggaran.fiscal_year == request.fiscal_year,
+            RkasAnggaran.source_fund_id == request.source_fund_id.strip(),
+            RkasAnggaran.budget_id == request.budget_id.strip(),
+        )
+    )
+    context = context_result.scalar_one_or_none()
+    if context is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Data RKAS belum tersinkron ke database aplikasi.",
+        )
+
+    reference_ids = [item.master_barang_arkas_id for item in request.items]
+    if len(set(reference_ids)) != len(reference_ids):
+        raise HTTPException(
+            status_code=400,
+            detail="Barang yang sama tidak dapat ditambahkan lebih dari sekali.",
+        )
+    for item in request.items:
+        if len(item.monthly_volumes) != 12 or any(
+            not math.isfinite(volume) or volume < 0
+            for volume in item.monthly_volumes
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Volume draft wajib berisi 12 nilai bulanan yang tidak negatif.",
+            )
+        if item.unit_price is not None and (
+            not math.isfinite(item.unit_price) or item.unit_price < 0
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Harga satuan harus berupa angka yang tidak negatif.",
+            )
+
+    references = {}
+    if reference_ids:
+        references_result = await db.execute(
+            select(MasterBarangArkas).where(
+                MasterBarangArkas.id.in_(reference_ids)
+            )
+        )
+        references = {
+            item.id: item for item in references_result.scalars().all()
+        }
+    if len(references) != len(reference_ids):
+        raise HTTPException(
+            status_code=400,
+            detail="Referensi barang Draft RKAS tidak ditemukan.",
+        )
+
+    for draft_item in request.items:
+        reference = references[draft_item.master_barang_arkas_id]
+        lowest = float(reference.harga_terendah or 0)
+        highest = float(reference.harga_tertinggi or 0)
+        price = draft_item.unit_price
+        if lowest > 0 and highest > 0 and lowest > highest:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Rentang harga referensi {reference.nama_barang} tidak valid.",
+            )
+        if price is not None and (
+            (lowest > 0 and price < lowest)
+            or (highest > 0 and price > highest)
+        ):
+            price_bounds = []
+            if lowest > 0:
+                price_bounds.append(f"minimal {lowest:,.0f}")
+            if highest > 0:
+                price_bounds.append(f"maksimal {highest:,.0f}")
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Harga satuan {reference.nama_barang} harus memenuhi "
+                    f"{' dan '.join(price_bounds)}."
+                ),
+            )
+
+    try:
+        await db.execute(
+            delete(DraftRkasItem).where(
+                DraftRkasItem.rkas_anggaran_id == context.id
+            )
+        )
+        db.add_all(
+            [
+                DraftRkasItem(
+                    rkas_anggaran_id=context.id,
+                    master_barang_arkas_id=item.master_barang_arkas_id,
+                    activity_name=item.activity_name.strip(),
+                    explanation=item.explanation.strip(),
+                    monthly_volumes=item.monthly_volumes,
+                    unit_price=item.unit_price,
+                )
+                for item in request.items
+            ]
+        )
+        await db.commit()
+        return {"status": "success", "item_count": len(request.items)}
+    except Exception as error:
+        await db.rollback()
+        logger.exception("Gagal menyimpan Draft RKAS.")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gagal menyimpan Draft RKAS: {str(error)}",
+        )
 
 
 @api_router.get("/rekap-pajak")

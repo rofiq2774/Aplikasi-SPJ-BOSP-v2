@@ -303,6 +303,28 @@ let rkasItems = [];
 let rkasSelectedContext = null;
 let rkasReportView = "tahunan";
 let rkasSelectedMonth = "all";
+let draftRkasContext = null;
+let draftRkasItems = [];
+let draftRkasBudget = 0;
+let draftRkasActivities = [];
+let draftRkasDirty = false;
+let draftRkasActivityPickerIndex = -1;
+let draftRkasActivityPickerTrigger = null;
+let draftRkasActivityPickerListenersBound = false;
+const DRAFT_RKAS_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+];
 
 function scopeFilterValue(context) {
   return encodeURIComponent(
@@ -1066,7 +1088,7 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
 async function syncRkasData() {
   if (
     !window.electronAPI ||
-    typeof window.electronAPI.readArkasContexts !== "function" ||
+    typeof window.electronAPI.readArkasRkasContexts !== "function" ||
     typeof window.electronAPI.readArkasBudget !== "function"
   ) {
     showToast(
@@ -1082,7 +1104,7 @@ async function syncRkasData() {
       '<div style="padding:24px;text-align:center;color:#64748b;">Membaca database ARKAS...</div>';
   }
   try {
-    const catalog = await window.electronAPI.readArkasContexts();
+    const catalog = await window.electronAPI.readArkasRkasContexts();
     if (catalog.canceled) {
       renderRkasContexts();
       return;
@@ -1392,6 +1414,637 @@ function renderRkasReport() {
       </div>
       ${table}
     </div>`;
+}
+
+async function loadDraftRkas() {
+  const contextSelect = document.getElementById("draft-rkas-context-filter");
+  const container = document.getElementById("draft-rkas-list");
+  if (!contextSelect || !container) return;
+
+  const previousContext = draftRkasContext;
+  try {
+    const contextsResponse = await apiFetch(`${API_BASE}/rkas`);
+    const contextsResult = await contextsResponse.json();
+    if (!contextsResponse.ok || contextsResult.status !== "success") {
+      throw new Error(
+        contextsResult.detail || "Gagal memuat pilihan anggaran RKAS.",
+      );
+    }
+    rkasContexts = contextsResult.data || [];
+    const previousValue =
+      contextSelect.value ||
+      (previousContext ? scopeFilterValue(previousContext) : "");
+    contextSelect.replaceChildren(
+      new Option("Pilih tahun / sumber dana / anggaran", ""),
+      ...rkasContexts.map(
+        (context) =>
+          new Option(
+            `${context.fiscal_year} • ${context.source_fund_name || "Sumber dana"} • ${context.revision_label || "Awal"}`,
+            scopeFilterValue(context),
+          ),
+      ),
+    );
+    if (
+      previousValue &&
+      [...contextSelect.options].some(
+        (option) => option.value === previousValue,
+      )
+    ) {
+      contextSelect.value = previousValue;
+    }
+
+    if (!rkasContexts.length) {
+      draftRkasContext = null;
+      draftRkasItems = [];
+      draftRkasBudget = 0;
+      draftRkasDirty = false;
+      container.innerHTML =
+        '<div style="padding:24px;text-align:center;color:#64748b;">Belum ada data RKAS. Sinkronkan data RKAS terlebih dahulu.</div>';
+      updateDraftRkasTotals();
+      return;
+    }
+
+    const selectedValue = contextSelect.value;
+    if (
+      draftRkasDirty &&
+      previousContext &&
+      selectedValue !== scopeFilterValue(previousContext) &&
+      !window.confirm(
+        "Perubahan Draft RKAS belum disimpan. Ganti anggaran dan buang perubahan?",
+      )
+    ) {
+      contextSelect.value = scopeFilterValue(previousContext);
+      return;
+    }
+
+    const scope = selectedValue ? scopeFilterParams(selectedValue) : null;
+    const context = scope
+      ? rkasContexts.find(
+          (item) =>
+            Number(item.fiscal_year) === Number(scope.fiscal_year) &&
+            String(item.source_fund_id) === String(scope.source_fund_id) &&
+            String(item.budget_id) === String(scope.budget_id),
+        )
+      : null;
+    if (!context) {
+      draftRkasContext = null;
+      draftRkasItems = [];
+      draftRkasBudget = 0;
+      draftRkasDirty = false;
+      container.innerHTML =
+        '<div style="padding:24px;text-align:center;color:#64748b;">Pilih konteks RKAS untuk mulai membuat draft.</div>';
+      updateDraftRkasTotals();
+      return;
+    }
+
+    if (
+      draftRkasDirty &&
+      previousContext &&
+      scopeFilterValue(previousContext) === selectedValue
+    ) {
+      draftRkasContext = context;
+      renderDraftRkas();
+      return;
+    }
+
+    if (
+      previousContext &&
+      scopeFilterValue(previousContext) !== selectedValue
+    ) {
+      draftRkasItems = [];
+      draftRkasBudget = 0;
+      draftRkasDirty = false;
+    }
+    draftRkasContext = context;
+    container.innerHTML =
+      '<div style="padding:24px;text-align:center;color:#64748b;">Memuat pagu, referensi kegiatan, dan Draft RKAS...</div>';
+    const params = new URLSearchParams({
+      fiscal_year: String(context.fiscal_year),
+      source_fund_id: context.source_fund_id,
+      budget_id: context.budget_id,
+    });
+    const activityParams = new URLSearchParams({
+      fiscal_year: String(context.fiscal_year),
+      source_fund_id: context.source_fund_id,
+    });
+    const [budgetResponse, draftResponse, activitiesResponse] =
+      await Promise.all([
+        apiFetch(`${API_BASE}/rkas/items?${params}`),
+        apiFetch(`${API_BASE}/rkas/draft/items?${params}`),
+        apiFetch(`${API_BASE}/master-kegiatan?${activityParams}`),
+      ]);
+    const [budgetResult, draftResult, activitiesResult] = await Promise.all([
+      budgetResponse.json(),
+      draftResponse.json(),
+      activitiesResponse.json(),
+    ]);
+    if (
+      !budgetResponse.ok ||
+      budgetResult.status !== "success" ||
+      !draftResponse.ok ||
+      draftResult.status !== "success" ||
+      !activitiesResponse.ok ||
+      activitiesResult.status !== "success"
+    ) {
+      throw new Error(
+        budgetResult.detail ||
+          draftResult.detail ||
+          activitiesResult.detail ||
+          "Gagal memuat pagu, referensi kegiatan, atau Draft RKAS.",
+      );
+    }
+    const activityReferences = activitiesResult.data || [];
+    const scopedActivities = activityReferences.filter(
+      (activity) =>
+        Number(activity.fiscal_year) === Number(context.fiscal_year) &&
+        String(activity.source_fund_id) === String(context.source_fund_id),
+    );
+    const globalActivities = activityReferences.filter(
+      (activity) =>
+        activity.fiscal_year == null &&
+        !String(activity.source_fund_id || "").trim(),
+    );
+    const rkasActivities = (budgetResult.data || []).map((item) => ({
+      kode_kegiatan: item.activity_code,
+      nama_kegiatan: item.activity_name,
+    }));
+    const activitiesByName = new Map();
+    for (const activity of [
+      ...scopedActivities,
+      ...rkasActivities,
+      ...globalActivities,
+    ]) {
+      const name = String(activity.nama_kegiatan || "").trim();
+      if (!name || activitiesByName.has(name)) continue;
+      activitiesByName.set(name, {
+        kode_kegiatan: String(activity.kode_kegiatan || "").trim(),
+        nama_kegiatan: name,
+      });
+    }
+    draftRkasActivities = [...activitiesByName.values()];
+    const detailTotal = (budgetResult.data || []).reduce(
+      (total, item) => total + (Number(item.amount) || 0),
+      0,
+    );
+    const syncedPagu = Number(budgetResult.context.pagu);
+    draftRkasBudget =
+      Number.isFinite(syncedPagu) && syncedPagu > 0 ? syncedPagu : detailTotal;
+    draftRkasItems = (draftResult.data || []).map((item) => ({
+      ...item,
+      activity_name: item.activity_name || "",
+      explanation: item.explanation || "",
+      monthly_volumes: Array.from(
+        { length: 12 },
+        (_, index) => Number(item.monthly_volumes?.[index]) || 0,
+      ),
+      unit_price:
+        item.unit_price === null || item.unit_price === undefined
+          ? null
+          : Number(item.unit_price),
+    }));
+    draftRkasDirty = false;
+    if (!masterBarangArkasLoaded) await loadMasterBarangArkas();
+    renderDraftRkas();
+  } catch (error) {
+    container.innerHTML = `<div style="padding:24px;text-align:center;color:#b91c1c;">${escapeSpjFormValue(error.message || "Draft RKAS gagal dimuat.")}</div>`;
+    showToast("Error!", error.message || "Gagal memuat Draft RKAS.");
+  }
+}
+
+function draftRkasLineAmount(item) {
+  const unitPrice = Number(item.unit_price) || 0;
+  const totalVolume = (item.monthly_volumes || []).reduce(
+    (total, volume) => total + (Number(volume) || 0),
+    0,
+  );
+  return totalVolume * unitPrice;
+}
+
+function draftRkasStageAmount(startMonth, endMonth) {
+  return draftRkasItems.reduce((total, item) => {
+    const stageVolume = (item.monthly_volumes || [])
+      .slice(startMonth, endMonth)
+      .reduce((sum, volume) => sum + (Number(volume) || 0), 0);
+    return total + stageVolume * (Number(item.unit_price) || 0);
+  }, 0);
+}
+
+function updateDraftRkasTotals() {
+  const total = draftRkasItems.reduce(
+    (sum, item) => sum + draftRkasLineAmount(item),
+    0,
+  );
+  const paguElement = document.getElementById("draft-rkas-pagu");
+  const totalElement = document.getElementById("draft-rkas-total");
+  const stageOneElement = document.getElementById("draft-rkas-stage-one");
+  const stageTwoElement = document.getElementById("draft-rkas-stage-two");
+  const remainingElement = document.getElementById("draft-rkas-remaining");
+  if (paguElement) paguElement.textContent = formatRupiah(draftRkasBudget);
+  if (totalElement) totalElement.textContent = formatRupiah(total);
+  if (stageOneElement) {
+    stageOneElement.textContent = formatRupiah(draftRkasStageAmount(0, 6));
+  }
+  if (stageTwoElement) {
+    stageTwoElement.textContent = formatRupiah(draftRkasStageAmount(6, 12));
+  }
+  if (remainingElement) {
+    const remaining = draftRkasBudget - total;
+    remainingElement.textContent = formatRupiah(remaining);
+    remainingElement.style.color = remaining < 0 ? "#b91c1c" : "#166534";
+  }
+  draftRkasItems.forEach((item, index) => {
+    const amountElement = document.getElementById(`draft-rkas-amount-${index}`);
+    if (amountElement) {
+      amountElement.textContent = formatRupiah(draftRkasLineAmount(item));
+    }
+  });
+  const footerTotal = document.getElementById("draft-rkas-footer-total");
+  if (footerTotal) footerTotal.textContent = formatRupiah(total);
+}
+
+function updateDraftRkasVolume(itemIndex, monthIndex, value) {
+  const item = draftRkasItems[itemIndex];
+  if (!item) return;
+  item.monthly_volumes[monthIndex] = value === "" ? "" : Number(value);
+  draftRkasDirty = true;
+  updateDraftRkasTotals();
+}
+
+function updateDraftRkasUnitPrice(itemIndex, value) {
+  const item = draftRkasItems[itemIndex];
+  if (!item) return;
+  item.unit_price = value === "" ? null : Number(value);
+  draftRkasDirty = true;
+  updateDraftRkasTotals();
+}
+
+function updateDraftRkasText(itemIndex, field, value) {
+  const item = draftRkasItems[itemIndex];
+  if (!item || !["activity_name", "explanation"].includes(field)) return;
+  item[field] = value;
+  draftRkasDirty = true;
+}
+
+function ensureDraftRkasActivityPicker() {
+  let menu = document.getElementById("draft-rkas-activity-menu");
+  if (!menu) {
+    menu = document.createElement("div");
+    menu.id = "draft-rkas-activity-menu";
+    menu.className = "draft-rkas-activity-menu";
+    menu.hidden = true;
+    document.body.appendChild(menu);
+  }
+  if (!draftRkasActivityPickerListenersBound) {
+    document.addEventListener("pointerdown", (event) => {
+      if (
+        menu.contains(event.target) ||
+        draftRkasActivityPickerTrigger?.contains(event.target)
+      ) {
+        return;
+      }
+      closeDraftRkasActivityPicker();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeDraftRkasActivityPicker();
+    });
+    document.addEventListener(
+      "scroll",
+      (event) => {
+        if (!menu.contains(event.target)) closeDraftRkasActivityPicker();
+      },
+      true,
+    );
+    window.addEventListener("resize", closeDraftRkasActivityPicker);
+    draftRkasActivityPickerListenersBound = true;
+  }
+  return menu;
+}
+
+function renderDraftRkasActivityPickerOptions(searchText = "") {
+  const menu = document.getElementById("draft-rkas-activity-menu");
+  if (!menu) return;
+  const normalizedSearch = String(searchText || "")
+    .trim()
+    .toLocaleLowerCase();
+  const item = draftRkasItems[draftRkasActivityPickerIndex];
+  const currentName = String(item?.activity_name || "");
+  const activities = draftRkasActivities.filter((activity) =>
+    `${activity.kode_kegiatan} ${activity.nama_kegiatan}`
+      .toLocaleLowerCase()
+      .includes(normalizedSearch),
+  );
+  const currentIsMissing =
+    currentName &&
+    !draftRkasActivities.some(
+      (activity) => activity.nama_kegiatan === currentName,
+    ) &&
+    currentName.toLocaleLowerCase().includes(normalizedSearch);
+  const options = activities
+    .map(
+      (activity) => `
+        <button type="button" class="draft-rkas-activity-option"
+          role="option"
+          aria-selected="${activity.nama_kegiatan === currentName}"
+          data-activity-name="${escapeSpjFormValue(activity.nama_kegiatan)}"
+          onclick="selectDraftRkasActivityFromElement(this)">
+          ${activity.kode_kegiatan ? `<span class="draft-rkas-activity-code">${escapeSpjFormValue(activity.kode_kegiatan)}</span>` : ""}
+          <span>${escapeSpjFormValue(activity.nama_kegiatan)}</span>
+        </button>`,
+    )
+    .join("");
+  const missingOption = currentIsMissing
+    ? `<button type="button" class="draft-rkas-activity-option"
+        role="option" aria-selected="true"
+        data-activity-name="${escapeSpjFormValue(currentName)}"
+        onclick="selectDraftRkasActivityFromElement(this)">
+        <span>${escapeSpjFormValue(currentName)}</span>
+        <small>Tersimpan, tidak ada di referensi saat ini</small>
+      </button>`
+    : "";
+  const result = options + missingOption;
+  const resultsContainer = menu.querySelector(".draft-rkas-activity-results");
+  if (resultsContainer) {
+    resultsContainer.innerHTML =
+      result ||
+      `<div class="draft-rkas-activity-no-results">${draftRkasActivities.length ? "Tidak ada kegiatan yang cocok." : "Belum ada referensi kegiatan. Sinkronkan referensi kegiatan ARKAS terlebih dahulu."}</div>`;
+  }
+}
+
+function filterDraftRkasActivityPicker(searchText) {
+  renderDraftRkasActivityPickerOptions(searchText);
+}
+
+function openDraftRkasActivityPicker(itemIndex, trigger) {
+  if (!draftRkasItems[itemIndex]) return;
+  if (
+    draftRkasActivityPickerIndex === itemIndex &&
+    document.getElementById("draft-rkas-activity-menu") &&
+    !document.getElementById("draft-rkas-activity-menu").hidden
+  ) {
+    closeDraftRkasActivityPicker();
+    return;
+  }
+
+  const menu = ensureDraftRkasActivityPicker();
+  draftRkasActivityPickerIndex = itemIndex;
+  draftRkasActivityPickerTrigger = trigger;
+  const currentName = String(draftRkasItems[itemIndex].activity_name || "");
+  menu.innerHTML = `
+    <label class="draft-rkas-activity-search-label" for="draft-rkas-activity-search">Cari nama atau kode kegiatan</label>
+    <input id="draft-rkas-activity-search" class="draft-rkas-activity-search"
+      type="search" autocomplete="off" placeholder="Ketik untuk mencari..."
+      oninput="filterDraftRkasActivityPicker(this.value)">
+    <div class="draft-rkas-activity-results" role="listbox"></div>`;
+  menu.hidden = false;
+  renderDraftRkasActivityPickerOptions("");
+
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(440, window.innerWidth - 24);
+  const estimatedHeight = Math.min(
+    360,
+    Math.max(180, draftRkasActivities.length * 52 + 78),
+  );
+  const left = Math.max(
+    12,
+    Math.min(rect.left, window.innerWidth - width - 12),
+  );
+  const belowTop = rect.bottom + 6;
+  const top =
+    belowTop + estimatedHeight <= window.innerHeight - 12
+      ? belowTop
+      : Math.max(12, rect.top - estimatedHeight - 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.style.width = `${width}px`;
+  trigger.setAttribute("aria-expanded", "true");
+  const search = menu.querySelector("#draft-rkas-activity-search");
+  if (search) {
+    search.value = currentName;
+    search.focus();
+    search.select();
+  }
+}
+
+function selectDraftRkasActivityFromElement(option) {
+  selectDraftRkasActivity(
+    draftRkasActivityPickerIndex,
+    option.dataset.activityName || "",
+  );
+}
+
+function selectDraftRkasActivity(itemIndex, activityName) {
+  const item = draftRkasItems[itemIndex];
+  if (!item) return;
+  item.activity_name = activityName;
+  draftRkasDirty = true;
+  closeDraftRkasActivityPicker();
+  renderDraftRkas();
+}
+
+function closeDraftRkasActivityPicker() {
+  const menu = document.getElementById("draft-rkas-activity-menu");
+  if (menu) menu.hidden = true;
+  if (draftRkasActivityPickerTrigger) {
+    draftRkasActivityPickerTrigger.setAttribute("aria-expanded", "false");
+  }
+  draftRkasActivityPickerIndex = -1;
+  draftRkasActivityPickerTrigger = null;
+}
+
+function removeDraftRkasItem(itemIndex) {
+  if (!draftRkasItems[itemIndex]) return;
+  draftRkasItems.splice(itemIndex, 1);
+  draftRkasDirty = true;
+  renderDraftRkas();
+}
+
+function draftRkasPriceHint(item) {
+  const lowest = Number(item.harga_terendah) || 0;
+  const highest = Number(item.harga_tertinggi) || 0;
+  if (!lowest && !highest) return "Bebas";
+  if (lowest && highest) {
+    return `Rentang ${formatRupiah(lowest)}–${formatRupiah(highest)}`;
+  }
+  return lowest
+    ? `Minimal ${formatRupiah(lowest)}`
+    : `Maksimal ${formatRupiah(highest)}`;
+}
+
+function renderDraftRkas() {
+  const container = document.getElementById("draft-rkas-list");
+  if (!container) return;
+  const rows = draftRkasItems
+    .map((item, itemIndex) => {
+      const activityName = String(item.activity_name || "");
+      return `
+        <tr>
+          <td>
+            <button type="button" class="draft-rkas-activity-trigger"
+              aria-label="Pilih nama kegiatan untuk ${escapeSpjFormValue(item.nama_barang || "")}"
+              aria-haspopup="listbox" aria-expanded="false"
+              onclick="openDraftRkasActivityPicker(${itemIndex},this)">
+              <span>${escapeSpjFormValue(activityName || "Pilih kegiatan")}</span>
+              <span class="draft-rkas-activity-chevron" aria-hidden="true">⌄</span>
+            </button>
+          </td>
+          <td><textarea class="draft-rkas-control draft-rkas-explanation" rows="2"
+            aria-label="Penjelasan kegiatan ${escapeSpjFormValue(item.nama_barang || "")}"
+            oninput="updateDraftRkasText(${itemIndex},'explanation',this.value)">${escapeSpjFormValue(item.explanation || "")}</textarea></td>
+          <td class="draft-rkas-account">${escapeSpjFormValue(item.kode_rekening || "")}</td>
+          <td class="draft-rkas-item">${escapeSpjFormValue(item.nama_barang || "")}</td>
+          ${DRAFT_RKAS_MONTHS.map(
+            (month, monthIndex) => `
+              <td><input class="draft-rkas-control draft-rkas-volume" type="number" min="0" step="any"
+                aria-label="Volume ${month} ${escapeSpjFormValue(item.nama_barang || "")}"
+                value="${escapeSpjFormValue(item.monthly_volumes[monthIndex] || "")}"
+                oninput="updateDraftRkasVolume(${itemIndex},${monthIndex},this.value)"></td>`,
+          ).join("")}
+          <td class="draft-rkas-unit">${escapeSpjFormValue(item.satuan || "")}</td>
+          <td class="draft-rkas-price-cell">
+            <input class="draft-rkas-control draft-rkas-price" type="number" min="${Number(item.harga_terendah) > 0 ? Number(item.harga_terendah) : 0}" max="${Number(item.harga_tertinggi) > 0 ? Number(item.harga_tertinggi) : ""}" step="any"
+              aria-label="Harga satuan ${escapeSpjFormValue(item.nama_barang || "")}"
+              value="${item.unit_price ?? ""}"
+              oninput="updateDraftRkasUnitPrice(${itemIndex},this.value)">
+            <small>${draftRkasPriceHint(item)}</small>
+          </td>
+          <td id="draft-rkas-amount-${itemIndex}" class="draft-rkas-amount">${formatRupiah(draftRkasLineAmount(item))}</td>
+          <td class="draft-rkas-action"><button class="btn btn-danger btn-sm" onclick="removeDraftRkasItem(${itemIndex})">Hapus</button></td>
+        </tr>`;
+    })
+    .join("");
+  container.innerHTML = `
+    <div class="draft-rkas-table-scroll">
+      <table class="draft-rkas-table">
+        <thead>
+          <tr>
+            <th rowspan="2" class="draft-rkas-activity-head">Nama Kegiatan</th>
+            <th rowspan="2" class="draft-rkas-explanation-head">Penjelasan Kegiatan</th>
+            <th rowspan="2" class="draft-rkas-account">Kode Rekening</th>
+            <th rowspan="2" class="draft-rkas-item-head">Nama Barang</th>
+            <th colspan="12" class="draft-rkas-month-group">Volume per Bulan</th>
+            <th rowspan="2" class="draft-rkas-unit">Satuan</th>
+            <th rowspan="2" class="draft-rkas-price-cell">Harga Satuan</th>
+            <th rowspan="2" class="draft-rkas-amount">Harga</th>
+            <th rowspan="2" class="draft-rkas-action">Aksi</th>
+          </tr>
+          <tr>${DRAFT_RKAS_MONTHS.map((month) => `<th class="draft-rkas-month">${month}</th>`).join("")}</tr>
+        </thead>
+        <tbody>${rows || '<tr><td colspan="20" class="draft-rkas-empty">Belum ada barang. Tambahkan melalui menu Data Referensi Barang ARKAS.</td></tr>'}</tbody>
+        <tfoot><tr>
+          <th colspan="18">Jumlah Anggaran</th>
+          <th id="draft-rkas-footer-total" class="draft-rkas-footer-total">${formatRupiah(draftRkasItems.reduce((sum, item) => sum + draftRkasLineAmount(item), 0))}</th>
+          <th></th>
+        </tr></tfoot>
+      </table>
+    </div>`;
+  updateDraftRkasTotals();
+}
+
+function addDraftRkasItem(referenceId) {
+  if (!draftRkasContext) {
+    showToast("Warning!", "Pilih konteks RKAS sebelum menambahkan barang.");
+    return;
+  }
+  const reference = masterBarangArkas.find(
+    (item) => Number(item.id) === Number(referenceId),
+  );
+  if (!reference) {
+    showToast("Warning!", "Referensi barang tidak ditemukan.");
+    return;
+  }
+  if (
+    draftRkasItems.some(
+      (item) => Number(item.master_barang_arkas_id) === Number(reference.id),
+    )
+  ) {
+    showToast("Info!", "Barang tersebut sudah ada di Draft RKAS.");
+    return;
+  }
+  draftRkasItems.push({
+    master_barang_arkas_id: reference.id,
+    kode_rekening: reference.kode_rekening || "",
+    nama_barang: reference.nama_barang || "",
+    satuan: reference.satuan || "",
+    harga_terendah: reference.harga_terendah,
+    harga_tertinggi: reference.harga_tertinggi,
+    monthly_volumes: Array(12).fill(0),
+    unit_price: null,
+  });
+  draftRkasDirty = true;
+  showToast("Berhasil!", `${reference.nama_barang} ditambahkan ke Draft RKAS.`);
+}
+
+async function saveDraftRkas() {
+  if (!draftRkasContext) {
+    showToast("Warning!", "Pilih konteks RKAS sebelum menyimpan draft.");
+    return;
+  }
+  const items = [];
+  for (const item of draftRkasItems) {
+    const monthlyVolumes = item.monthly_volumes.map((volume) =>
+      volume === "" ? 0 : Number(volume),
+    );
+    if (
+      monthlyVolumes.length !== 12 ||
+      monthlyVolumes.some((volume) => !Number.isFinite(volume) || volume < 0)
+    ) {
+      showToast(
+        "Warning!",
+        "Volume bulanan harus berupa angka nol atau lebih.",
+      );
+      return;
+    }
+    const unitPrice =
+      item.unit_price === null || item.unit_price === ""
+        ? null
+        : Number(item.unit_price);
+    if (unitPrice !== null && (!Number.isFinite(unitPrice) || unitPrice < 0)) {
+      showToast("Warning!", "Harga satuan harus berupa angka nol atau lebih.");
+      return;
+    }
+    const lowest = Number(item.harga_terendah) || 0;
+    const highest = Number(item.harga_tertinggi) || 0;
+    if (
+      unitPrice !== null &&
+      ((lowest > 0 && unitPrice < lowest) ||
+        (highest > 0 && unitPrice > highest))
+    ) {
+      showToast(
+        "Warning!",
+        `${item.nama_barang}: harga satuan harus sesuai ${draftRkasPriceHint(item).toLowerCase()}.`,
+      );
+      return;
+    }
+    items.push({
+      master_barang_arkas_id: item.master_barang_arkas_id,
+      activity_name: item.activity_name || "",
+      explanation: item.explanation || "",
+      monthly_volumes: monthlyVolumes,
+      unit_price: unitPrice,
+    });
+  }
+
+  try {
+    const response = await apiFetch(`${API_BASE}/rkas/draft/items`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fiscal_year: draftRkasContext.fiscal_year,
+        source_fund_id: draftRkasContext.source_fund_id,
+        budget_id: draftRkasContext.budget_id,
+        items,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok || result.status !== "success") {
+      throw new Error(result.detail || "Gagal menyimpan Draft RKAS.");
+    }
+    draftRkasDirty = false;
+    showToast("Berhasil!", "Draft RKAS berhasil disimpan.");
+    await loadDraftRkas();
+  } catch (error) {
+    showToast("Error!", error.message || "Gagal menyimpan Draft RKAS.");
+  }
 }
 
 function renderBkuShopIdentity(item) {
@@ -3410,6 +4063,7 @@ const TAB_TITLES = {
   identitas: "Identitas Satuan Pendidikan",
   master: "Referensi Kegiatan",
   "master-barang": "Referensi Barang",
+  "draft-rkas": "Draft RKAS",
   rekening: "Rekening Belanja",
   bku: "Upload BKU",
   "data-bku": "Data BKU",
@@ -3444,9 +4098,16 @@ window.switchTab = function (tab) {
   const searchInputPre = document.getElementById("globalSearchInput");
   if (
     searchInputPre &&
-    ["identitas", "rekap", "pajak", "rkas", "bku", "update", "dukung"].includes(
-      tab,
-    )
+    [
+      "identitas",
+      "rekap",
+      "pajak",
+      "rkas",
+      "draft-rkas",
+      "bku",
+      "update",
+      "dukung",
+    ].includes(tab)
   ) {
     searchInputPre.value = "";
   }
@@ -3476,6 +4137,11 @@ window.switchTab = function (tab) {
         if (searchContainer) searchContainer.classList.remove("hidden");
         if (masterBarangArkasLoaded) renderMasterBarangArkas(0);
         else loadMasterBarangArkas();
+        break;
+
+      case "draft-rkas":
+        if (searchContainer) searchContainer.classList.add("hidden");
+        loadDraftRkas();
         break;
 
       case "rekening":
@@ -3685,6 +4351,10 @@ function renderMasterBarangArkas(page = null) {
           <td>${escapeSpjFormValue(item.satuan || "-")}</td>
           <td style="text-align:right;white-space:nowrap;">${formatPrice(item.harga_terendah)}</td>
           <td style="text-align:right;white-space:nowrap;">${formatPrice(item.harga_tertinggi)}</td>
+          <td style="text-align:center;"><button class="btn btn-primary btn-sm"
+            title="Tambahkan ke Draft RKAS" aria-label="Tambahkan ${escapeSpjFormValue(item.nama_barang)} ke Draft RKAS"
+            onclick="addDraftRkasItem(${Number(item.id)})"
+            ${!draftRkasContext ? "disabled" : ""}>+</button></td>
         </tr>`,
     )
     .join("");
@@ -3701,6 +4371,7 @@ function renderMasterBarangArkas(page = null) {
             <th>Satuan</th>
             <th>Harga Terendah</th>
             <th>Harga Tertinggi</th>
+            <th>Draft</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -7563,6 +8234,7 @@ function initApp() {
     { tab: "master", label: "Referensi Kegiatan", icon: "book" },
     { tab: "master-barang", label: "Referensi Barang", icon: "package" },
     { tab: "rekening", label: "Rekening Belanja", icon: "briefcase" },
+    { tab: "draft-rkas", label: "Draft RKAS", icon: "fileText" },
     { tab: "rkas", label: "RKAS", icon: "calendar" },
     {
       tab: "bku",
@@ -8077,6 +8749,7 @@ function initApp() {
                     <select id="barang-scope-filter" class="form-control" onchange="renderMasterBarangArkas(0)" style="max-width:320px;">
                         <option value="all">Semua tahun / sumber dana</option>
                     </select>
+                    <button class="btn btn-primary" onclick="switchTab('draft-rkas')">Buka Draft RKAS</button>
                     <button id="btn-sync-barang-arkas" class="btn btn-success" onclick="syncMasterBarangArkas()" title="Salin referensi barang dari database ARKAS ke database aplikasi">Sinkron ARKAS</button>
                     <button class="btn btn-primary" onclick="exportMasterBarangArkasExcel()" title="Ekspor referensi barang yang sedang ditampilkan ke Excel">${iconSvg("download", 15)} Ekspor Excel</button>
                 </div>
@@ -8085,6 +8758,52 @@ function initApp() {
                     <h4 style="margin:0">Daftar Referensi Barang Tersimpan (<span id="barang-count">0</span>)</h4>
                 </div>
                 <div id="barang-list" class="table-container"></div>
+            </div>
+        </div>
+
+        <div id="tab-draft-rkas" class="tab-content">
+            <div class="card">
+                <div class="draft-rkas-toolbar">
+                    <div class="draft-rkas-title">
+                        <h3>${iconSvg("fileText", 17)} Draft RKAS</h3>
+                        <p>Rencanakan belanja sesuai kebutuhan dan rapor pendidikan.</p>
+                    </div>
+                    <div class="draft-rkas-toolbar-controls">
+                        <div class="draft-rkas-context-control">
+                            <label for="draft-rkas-context-filter">Tahun / sumber dana / anggaran</label>
+                            <select id="draft-rkas-context-filter" class="form-control" onchange="loadDraftRkas()">
+                                <option value="">Pilih tahun / sumber dana / anggaran</option>
+                            </select>
+                        </div>
+                        <button class="btn btn-primary" onclick="switchTab('master-barang')">+ Tambah Barang</button>
+                        <button class="btn btn-success" onclick="saveDraftRkas()">${iconSvg("save", 15)} Simpan Draft</button>
+                    </div>
+                </div>
+                <div class="draft-rkas-summary">
+                    <div class="draft-rkas-stat">
+                        <span>Pagu RKAS</span>
+                        <strong id="draft-rkas-pagu">Rp0</strong>
+                    </div>
+                    <div class="draft-rkas-stat">
+                        <span>Jumlah</span>
+                        <strong id="draft-rkas-total">Rp0</strong>
+                    </div>
+                    <div class="draft-rkas-stat">
+                        <span>Tahap 1</span>
+                        <strong id="draft-rkas-stage-one">Rp0</strong>
+                    </div>
+                    <div class="draft-rkas-stat">
+                        <span>Tahap 2</span>
+                        <strong id="draft-rkas-stage-two">Rp0</strong>
+                    </div>
+                    <div class="draft-rkas-stat">
+                        <span>Sisa Pagu</span>
+                        <strong id="draft-rkas-remaining">Rp0</strong>
+                    </div>
+                </div>
+                <div id="draft-rkas-list" class="draft-rkas-list">
+                    <div style="padding:24px;text-align:center;color:#64748b;">Pilih konteks RKAS untuk mulai membuat draft.</div>
+                </div>
             </div>
         </div>
 
@@ -8221,6 +8940,16 @@ window.syncRkasData = syncRkasData;
 window.showRkasBudget = showRkasBudget;
 window.setRkasReportView = setRkasReportView;
 window.setRkasMonth = setRkasMonth;
+window.loadDraftRkas = loadDraftRkas;
+window.addDraftRkasItem = addDraftRkasItem;
+window.updateDraftRkasVolume = updateDraftRkasVolume;
+window.updateDraftRkasUnitPrice = updateDraftRkasUnitPrice;
+window.updateDraftRkasText = updateDraftRkasText;
+window.openDraftRkasActivityPicker = openDraftRkasActivityPicker;
+window.filterDraftRkasActivityPicker = filterDraftRkasActivityPicker;
+window.selectDraftRkasActivityFromElement = selectDraftRkasActivityFromElement;
+window.removeDraftRkasItem = removeDraftRkasItem;
+window.saveDraftRkas = saveDraftRkas;
 window.changeArkasDatabase = changeArkasDatabase;
 window.syncMasterKegiatanArkas = syncMasterKegiatanArkas;
 window.exportMasterKegiatanExcel = exportMasterKegiatanExcel;

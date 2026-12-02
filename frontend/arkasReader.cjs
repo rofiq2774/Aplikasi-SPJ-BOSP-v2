@@ -939,11 +939,16 @@ async function readArkasTaxRecap(databasePath, selectedFilters = {}) {
 }
 
 function buildArkasActivityContextsQuery(db) {
+  return buildArkasContextsQuery(db, true);
+}
+
+function buildArkasContextsQuery(db, includeUnapproved = false) {
   const anggaranColumns = getTableColumns(db, "anggaran");
   requireColumns("anggaran", anggaranColumns, [
     "id_anggaran",
     "tahun_anggaran",
     "id_ref_sumber_dana",
+    "jumlah",
     "soft_delete",
     "is_approve",
     "is_revisi",
@@ -960,18 +965,21 @@ function buildArkasActivityContextsQuery(db) {
             rsd."nama_sumber_dana" AS "sourceFundName",
             a."id_anggaran" AS "budgetId",
             a."is_revisi" AS "revision",
+            a."jumlah" AS "pagu",
             a."is_approve" AS "isApproved"
        FROM "anggaran" a
        INNER JOIN "ref_sumber_dana" rsd
          ON rsd."id_ref_sumber_dana" = a."id_ref_sumber_dana"
       WHERE a."soft_delete" = 0
         AND a."is_aktif" = 1
+        ${includeUnapproved ? "" : 'AND a."is_approve" = 1'}
         AND a."is_revisi" = (
           SELECT MAX(ar."is_revisi") FROM "anggaran" ar
            WHERE ar."tahun_anggaran" = a."tahun_anggaran"
              AND ar."id_ref_sumber_dana" = a."id_ref_sumber_dana"
              AND ar."soft_delete" = 0
              AND ar."is_aktif" = 1
+             ${includeUnapproved ? "" : 'AND ar."is_approve" = 1'}
         )
       ORDER BY a."tahun_anggaran" DESC,
                rsd."nama_sumber_dana",
@@ -1133,7 +1141,7 @@ async function readArkasActivityContexts(databasePath) {
   }
 }
 
-async function readArkasContexts(databasePath) {
+async function readArkasContexts(databasePath, includeUnapproved = false) {
   const sqlite = await (sqliteInitialization ||= initSQLite());
   const module = sqlite.getModule();
   const virtualPath = `/arkas-contexts-${randomUUID()}.db`;
@@ -1142,45 +1150,7 @@ async function readArkasContexts(databasePath) {
   try {
     module.FS.writeFile(virtualPath, fs.readFileSync(databasePath));
     db = openDatabase(sqlite, virtualPath, encrypted);
-    const anggaranColumns = getTableColumns(db, "anggaran");
-    requireColumns("anggaran", anggaranColumns, [
-      "id_anggaran",
-      "tahun_anggaran",
-      "id_ref_sumber_dana",
-      "soft_delete",
-      "is_approve",
-      "is_revisi",
-      "is_aktif",
-    ]);
-    const sourceColumns = getTableColumns(db, "ref_sumber_dana");
-    requireColumns("ref_sumber_dana", sourceColumns, [
-      "id_ref_sumber_dana",
-      "nama_sumber_dana",
-    ]);
-    const rows = db.query(
-      `SELECT a."tahun_anggaran" AS "fiscalYear",
-              a."id_ref_sumber_dana" AS "sourceFundId",
-              rsd."nama_sumber_dana" AS "sourceFundName",
-              a."id_anggaran" AS "budgetId",
-              a."is_revisi" AS "revision"
-         FROM "anggaran" a
-         INNER JOIN "ref_sumber_dana" rsd
-           ON rsd."id_ref_sumber_dana" = a."id_ref_sumber_dana"
-        WHERE a."soft_delete" = 0
-          AND a."is_approve" = 1
-          AND a."is_aktif" = 1
-          AND a."is_revisi" = (
-            SELECT MAX(ar."is_revisi") FROM "anggaran" ar
-             WHERE ar."tahun_anggaran" = a."tahun_anggaran"
-               AND ar."id_ref_sumber_dana" = a."id_ref_sumber_dana"
-               AND ar."soft_delete" = 0
-               AND ar."is_approve" = 1
-               AND ar."is_aktif" = 1
-          )
-        ORDER BY a."tahun_anggaran" DESC,
-                 rsd."nama_sumber_dana",
-                 a."id_anggaran"`,
-    );
+    const rows = buildArkasContextsQuery(db, includeUnapproved);
     const contexts = rows.map((row) => ({
       fiscal_year: Number(row.fiscalYear),
       source_fund_id: String(row.sourceFundId ?? ""),
@@ -1188,6 +1158,7 @@ async function readArkasContexts(databasePath) {
       budget_id: String(row.budgetId ?? ""),
       budget_name: "",
       revision: Number(row.revision || 0),
+      pagu: toAmount(row.pagu),
     }));
     return {
       contexts,
@@ -1234,6 +1205,7 @@ module.exports = {
   buildQuery,
   buildTaxRecapQuery,
   buildActivitiesQuery,
+  buildArkasContextsQuery,
   buildArkasActivityContextsQuery,
   buildArkasReferenceBarangQuery,
 };

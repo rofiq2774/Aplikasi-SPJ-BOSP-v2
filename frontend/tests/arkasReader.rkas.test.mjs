@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 const {
   buildActivitiesQuery,
   buildArkasActivityContextsQuery,
+  buildArkasContextsQuery,
   buildArkasReferenceBarangQuery,
   mapArkasBudgetRows,
 } = require("../arkasReader.cjs");
@@ -15,6 +16,7 @@ const arkasSchema = {
     "id_anggaran",
     "tahun_anggaran",
     "id_ref_sumber_dana",
+    "jumlah",
     "sekolah_id",
     "soft_delete",
     "is_approve",
@@ -195,4 +197,24 @@ test("includes draft budgets in the activity context query", () => {
   const query = db.queries[0].sql;
   assert.doesNotMatch(query, /a\."is_approve"\s*=\s*1/);
   assert.doesNotMatch(query, /ar\."is_approve"\s*=\s*1/);
+});
+
+test("includes activated, unapproved budgets in RKAS contexts", () => {
+  const db = createSchemaDb(arkasSchema);
+  buildArkasContextsQuery(db, true);
+
+  const query = db.queries[0].sql;
+  assert.match(query, /a\."is_aktif"\s*=\s*1/);
+  assert.match(query, /a\."jumlah" AS "pagu"/);
+  assert.doesNotMatch(query, /a\."is_approve"\s*=\s*1/);
+  assert.doesNotMatch(query, /ar\."is_approve"\s*=\s*1/);
+});
+
+test("keeps unapproved budgets out of the regular ARKAS context list", () => {
+  const db = createSchemaDb(arkasSchema);
+  buildArkasContextsQuery(db);
+
+  const query = db.queries[0].sql;
+  assert.match(query, /a\."is_approve"\s*=\s*1/);
+  assert.match(query, /ar\."is_approve"\s*=\s*1/);
 });

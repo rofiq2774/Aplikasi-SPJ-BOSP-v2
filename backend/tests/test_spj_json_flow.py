@@ -2517,6 +2517,7 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
                 "source_fund_name": "BOSP Reguler",
                 "budget_id": "budget-2026-1",
                 "revision": 200,
+                "pagu": 1200000,
                 "items": [
                     {
                         "item_id": "rapbs-1",
@@ -2574,6 +2575,7 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
             "source_fund_name": "BOSP Reguler",
             "budget_id": "budget-2026-1",
             "revision": 200,
+            "pagu": 1200000,
             "revision_label": "Perubahan ke-2",
         }
     ]
@@ -2588,6 +2590,7 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
     assert [item["month"] for item in details.json()["data"]] == [1, 2]
     assert [item["amount"] for item in details.json()["data"]] == [30000, 50000]
     assert details.json()["context"]["revision_label"] == "Perubahan ke-2"
+    assert details.json()["context"]["pagu"] == 1200000
 
     payload["data"][0]["items"] = [payload["data"][0]["items"][1]]
     replaced = spj_client.post("/api/rkas/sync", json=payload)
@@ -2596,6 +2599,182 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
     updated_details = spj_client.get("/api/rkas/items", params=params)
     assert len(updated_details.json()["data"]) == 1
     assert updated_details.json()["data"][0]["month"] == 2
+
+
+def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
+    synced_rkas = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOSP Reguler",
+                    "budget_id": "budget-2026-1",
+                    "items": [
+                        {
+                            "item_id": "rkas-item",
+                            "month": 1,
+                            "amount": 500000,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert synced_rkas.status_code == 200, synced_rkas.text
+
+    synced_references = spj_client.post(
+        "/api/master-barang-arkas/sync-arkas",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "kode_rekening": "5.1.02.01",
+                    "id_barang": "item-bounded",
+                    "nama_barang": "Barang Berbatas",
+                    "satuan": "buah",
+                    "harga_terendah": 50,
+                    "harga_tertinggi": 100,
+                },
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "kode_rekening": "5.1.02.01",
+                    "id_barang": "item-unbounded",
+                    "nama_barang": "Barang Bebas",
+                    "satuan": "paket",
+                    "harga_terendah": 0,
+                    "harga_tertinggi": 0,
+                },
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "kode_rekening": "5.1.02.01",
+                    "id_barang": "item-blank-price",
+                    "nama_barang": "Harga Belum Diisi",
+                    "satuan": "unit",
+                    "harga_terendah": 50,
+                    "harga_tertinggi": 100,
+                },
+            ]
+        },
+    )
+    assert synced_references.status_code == 200, synced_references.text
+    synced_other_scope_reference = spj_client.post(
+        "/api/master-barang-arkas/sync-arkas",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2027,
+                    "source_fund_id": "2",
+                    "kode_rekening": "5.1.02.01",
+                    "id_barang": "item-other-scope",
+                    "nama_barang": "Barang Beda Konteks",
+                    "satuan": "unit",
+                    "harga_terendah": 0,
+                    "harga_tertinggi": 0,
+                }
+            ]
+        },
+    )
+    assert synced_other_scope_reference.status_code == 200
+    references = spj_client.get(
+        "/api/master-barang-arkas",
+        params={"fiscal_year": "2026", "source_fund_id": "1"},
+    ).json()["data"]
+    reference_ids = {item["id_barang"]: item["id"] for item in references}
+    other_scope_references = spj_client.get(
+        "/api/master-barang-arkas",
+        params={"fiscal_year": "2027", "source_fund_id": "2"},
+    ).json()["data"]
+    reference_ids.update(
+        {item["id_barang"]: item["id"] for item in other_scope_references}
+    )
+
+    base_payload = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-2026-1",
+    }
+    out_of_range = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "monthly_volumes": [1] + [0] * 11,
+                    "unit_price": 101,
+                }
+            ],
+        },
+    )
+    assert out_of_range.status_code == 400
+
+    below_range = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "monthly_volumes": [1] + [0] * 11,
+                    "unit_price": 49,
+                }
+            ],
+        },
+    )
+    assert below_range.status_code == 400
+
+    saved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "activity_name": "Kegiatan Pelatihan",
+                    "explanation": "Belanja untuk kegiatan pelatihan.",
+                    "monthly_volumes": [2] + [0] * 11,
+                    "unit_price": 75,
+                },
+                {
+                    "master_barang_arkas_id": reference_ids["item-unbounded"],
+                    "monthly_volumes": [0, 3] + [0] * 10,
+                    "unit_price": 1000,
+                },
+                {
+                    "master_barang_arkas_id": reference_ids["item-blank-price"],
+                    "monthly_volumes": [0] * 12,
+                    "unit_price": None,
+                },
+                {
+                    "master_barang_arkas_id": reference_ids["item-other-scope"],
+                    "monthly_volumes": [0, 0, 4] + [0] * 9,
+                    "unit_price": 2500,
+                },
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["item_count"] == 4
+
+    loaded = spj_client.get(
+        "/api/rkas/draft/items",
+        params=base_payload,
+    )
+    assert loaded.status_code == 200, loaded.text
+    rows = loaded.json()["data"]
+    assert rows[0]["monthly_volumes"] == [2] + [0] * 11
+    assert rows[0]["unit_price"] == 75
+    assert rows[0]["activity_name"] == "Kegiatan Pelatihan"
+    assert rows[0]["explanation"] == "Belanja untuk kegiatan pelatihan."
+    assert rows[1]["unit_price"] == 1000
+    assert rows[2]["unit_price"] is None
+    assert rows[3]["nama_barang"] == "Barang Beda Konteks"
+    assert rows[3]["monthly_volumes"] == [0, 0, 4] + [0] * 9
 
 
 def test_rkas_revision_label_decodes_arkas_revision_counter(spj_client):

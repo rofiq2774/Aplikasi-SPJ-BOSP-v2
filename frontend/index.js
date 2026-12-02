@@ -979,7 +979,7 @@ ipcMain.handle("read-arkas-reference-barang", async (event, filters) => {
   };
 });
 
-ipcMain.handle("read-arkas-contexts", async (event) => {
+ipcMain.handle("read-arkas-contexts", async (event, options) => {
   assertTrustedRenderer(event);
   const settings = readArkasDatabaseSettings();
   let databasePath = settings?.path;
@@ -987,7 +987,10 @@ ipcMain.handle("read-arkas-contexts", async (event) => {
     databasePath = await selectArkasDatabase(databasePath);
   }
   if (!databasePath) return { canceled: true, contexts: [] };
-  const result = await readArkasContexts(databasePath);
+  const result = await readArkasContexts(
+    databasePath,
+    options && options.includeUnapproved === true,
+  );
   saveArkasDatabasePath(databasePath);
   return {
     canceled: false,

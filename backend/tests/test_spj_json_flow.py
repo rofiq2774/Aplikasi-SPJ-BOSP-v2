@@ -2967,6 +2967,123 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
     assert "baris dengan nama kegiatan" in identical_rows.json()["detail"]
 
 
+def test_draft_rkas_bosp_rules_are_saved_per_school_type(spj_client):
+    default_rules = spj_client.get(
+        "/api/rkas/draft/bosp-rules",
+        params={"school_type": "negeri"},
+    )
+    assert default_rules.status_code == 200
+    assert default_rules.json()["components"] == [
+        {
+            "code": "01",
+            "description": "",
+            "minimum_percent": None,
+            "maximum_percent": None,
+            "subactivities": [],
+        }
+    ]
+
+    saved = spj_client.put(
+        "/api/rkas/draft/bosp-rules",
+        json={
+            "school_type": "negeri",
+            "components": [
+                {
+                    "code": "01",
+                    "description": "Penerimaan murid baru",
+                    "minimum_percent": 5,
+                    "maximum_percent": 20,
+                    "subactivities": [
+                        {
+                            "activity_code": "03.01.01",
+                            "minimum_percent": 1,
+                            "maximum_percent": 5,
+                        }
+                    ],
+                },
+                {
+                    "code": "03",
+                    "description": "",
+                    "minimum_percent": None,
+                    "maximum_percent": None,
+                },
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    loaded_negeri = spj_client.get(
+        "/api/rkas/draft/bosp-rules",
+        params={"school_type": "negeri"},
+    )
+    assert loaded_negeri.json()["components"] == saved.json()["components"]
+    loaded_swasta = spj_client.get(
+        "/api/rkas/draft/bosp-rules",
+        params={"school_type": "swasta"},
+    )
+    assert loaded_swasta.json()["components"] == default_rules.json()["components"]
+
+    invalid_bounds = spj_client.put(
+        "/api/rkas/draft/bosp-rules",
+        json={
+            "school_type": "swasta",
+            "components": [
+                {
+                    "code": "01",
+                    "minimum_percent": 30,
+                    "maximum_percent": 20,
+                }
+            ],
+        },
+    )
+    assert invalid_bounds.status_code == 400
+
+    optional_subactivity_bounds = spj_client.put(
+        "/api/rkas/draft/bosp-rules",
+        json={
+            "school_type": "swasta",
+            "components": [
+                {
+                    "code": "01",
+                    "subactivities": [
+                        {
+                            "activity_code": "03.01.01",
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert optional_subactivity_bounds.status_code == 200
+    assert optional_subactivity_bounds.json()["components"][0]["subactivities"] == [
+        {
+            "activity_code": "03.01.01",
+            "minimum_percent": None,
+            "maximum_percent": None,
+        }
+    ]
+
+    reversed_subactivity_bounds = spj_client.put(
+        "/api/rkas/draft/bosp-rules",
+        json={
+            "school_type": "swasta",
+            "components": [
+                {
+                    "code": "01",
+                    "subactivities": [
+                        {
+                            "activity_code": "03.01.01",
+                            "minimum_percent": 15,
+                            "maximum_percent": 10,
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert reversed_subactivity_bounds.status_code == 400
+
+
 def test_rkas_revision_label_decodes_arkas_revision_counter(spj_client):
     from main import format_rkas_revision
 

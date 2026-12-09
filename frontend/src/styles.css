@@ -2177,6 +2177,18 @@ tbody tr:hover td {
   gap: 8px;
 }
 
+.draft-rkas-toolbar-controls .draft-rkas-context-control .form-control,
+.draft-rkas-toolbar-controls > .btn {
+  box-sizing: border-box;
+  height: 40px;
+  min-height: 40px;
+}
+
+.draft-rkas-toolbar-controls > .btn {
+  align-self: flex-end;
+  white-space: nowrap;
+}
+
 .draft-rkas-context-control {
   display: grid;
   gap: 3px;
@@ -2317,9 +2329,15 @@ tbody tr:hover td {
 
 .draft-rkas-bosp-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.draft-rkas-bosp-heading {
+  min-width: 260px;
+  flex: 1 1 320px;
 }
 
 .draft-rkas-bosp-header h3 {
@@ -2346,6 +2364,131 @@ tbody tr:hover td {
 
 .draft-rkas-bosp-school-control select {
   min-width: 190px;
+}
+
+.draft-rkas-bosp-header-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+#popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-action-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 140px;
+  height: 36px;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-action-button.btn-primary {
+  border-color: #1d5f9e;
+  background: #1d70b7;
+  color: #fff;
+}
+
+#popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-action-button.btn-primary:hover:not(:disabled) {
+  background: #175f9f;
+}
+
+.draft-rkas-bosp-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#popup-overlay
+  .popup-modern
+  .draft-rkas-bosp-popup
+  .draft-rkas-bosp-table
+  input.draft-rkas-bosp-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  height: 36px;
+  min-height: 36px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+#popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-school-control select {
+  box-sizing: border-box;
+  width: 190px;
+  height: 36px;
+  min-height: 36px;
+  padding: 7px 9px;
+}
+
+.draft-rkas-bosp-code {
+  max-width: 100%;
+}
+
+.draft-rkas-bosp-expand-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #355d8c;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.draft-rkas-bosp-expand-button:hover {
+  background: #f1f5f9;
+  color: #173d6b;
+}
+
+.draft-rkas-bosp-expand-arrow {
+  display: inline-block;
+  font-weight: 700;
+  transition: transform 120ms ease;
+}
+
+.draft-rkas-bosp-expand-button[aria-expanded="true"] .draft-rkas-bosp-expand-arrow {
+  transform: rotate(90deg);
+}
+
+.draft-rkas-bosp-subactivity-row td {
+  background: #f8fafc;
+}
+
+.draft-rkas-bosp-subactivity-name {
+  padding-left: 28px !important;
+  color: #334155;
+  font-weight: 500;
+}
+
+.draft-rkas-bosp-subactivity-row .draft-rkas-bosp-input {
+  min-width: 100px;
+}
+
+.draft-rkas-bosp-muted {
+  color: #64748b;
+  font-style: italic;
+}
+
+.draft-rkas-bosp-add-row {
+  padding-top: 8px;
+  display: flex;
+  justify-content: flex-start;
 }
 
 .draft-rkas-bosp-budget {
@@ -2383,9 +2526,26 @@ tbody tr:hover td {
 
 .draft-rkas-bosp-table {
   width: 100%;
-  min-width: 860px;
+  min-width: 1120px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 12px;
+}
+
+.draft-rkas-bosp-col-component {
+  width: 86px;
+}
+
+.draft-rkas-bosp-col-amount {
+  width: 150px;
+}
+
+.draft-rkas-bosp-col-bound {
+  width: 140px;
+}
+
+.draft-rkas-bosp-col-action {
+  width: 64px;
 }
 
 .draft-rkas-bosp-table th,
@@ -2412,10 +2572,25 @@ tbody tr:hover td {
 }
 
 .draft-rkas-bosp-number {
-  min-width: 140px;
   text-align: right !important;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+#popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-delete-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+#popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-add-row .draft-rkas-bosp-action-button {
+  width: auto;
+  min-width: 150px;
 }
 
 .draft-rkas-bosp-status {
@@ -3245,8 +3420,31 @@ tbody tr:hover td {
     flex-wrap: wrap;
   }
 
+  .draft-rkas-toolbar-controls > .btn {
+    align-self: stretch;
+  }
+
   .draft-rkas-context-control {
+    min-width: 0;
     flex: 1 1 100%;
+  }
+
+  .draft-rkas-bosp-heading {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+
+  .draft-rkas-bosp-school-control {
+    min-width: 0;
+    flex: 1 1 190px;
+  }
+
+  #popup-overlay .popup-modern .draft-rkas-bosp-popup .draft-rkas-bosp-school-control select {
+    width: 100%;
+  }
+
+  .draft-rkas-bosp-header-actions {
+    flex-wrap: wrap;
   }
 
   .draft-rkas-save-actions {

@@ -274,6 +274,15 @@ class DraftRkasItem(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class DraftRkasBospRules(Base):
+    """Ketentuan rekap BOSP yang dapat disesuaikan untuk tiap jenis sekolah."""
+
+    __tablename__ = "draft_rkas_bosp_rules"
+
+    school_type = Column(String, primary_key=True)
+    components = Column(JSON, nullable=False, default=list)
+
+
 class MasterRekeningBelanja(Base):
     """Master kode rekening dan atribut pengelompokan belanja."""
 

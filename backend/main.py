@@ -59,7 +59,7 @@ from budget_scope_migration import (
     migrate_duplicate_budget_scopes,
 )
 from models import (
-    DraftRkasItem, IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan,
+    DraftRkasBospRules, DraftRkasItem, IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan,
     MasterKegiatanArkas, MasterRekeningBelanja, Pengaturan, RekapPajak, RkasAnggaran,
     RkasItem, Transaksi
 )
@@ -487,6 +487,25 @@ class DraftRkasRequest(BaseModel):
     source_fund_id: str
     budget_id: str
     items: List[DraftRkasItemRequest] = []
+
+
+class DraftRkasBospSubactivityRequest(BaseModel):
+    activity_code: str
+    minimum_percent: Optional[float] = None
+    maximum_percent: Optional[float] = None
+
+
+class DraftRkasBospComponentRequest(BaseModel):
+    code: str
+    description: str = ""
+    minimum_percent: Optional[float] = None
+    maximum_percent: Optional[float] = None
+    subactivities: List[DraftRkasBospSubactivityRequest] = []
+
+
+class DraftRkasBospRulesRequest(BaseModel):
+    school_type: str
+    components: List[DraftRkasBospComponentRequest]
 
 
 class KwitansiRequest(BaseModel):
@@ -4343,6 +4362,156 @@ async def get_draft_rkas_items(
             }
             for draft, reference in result.all()
         ],
+    }
+
+
+@api_router.get("/rkas/draft/bosp-rules")
+async def get_draft_rkas_bosp_rules(
+    school_type: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+):
+    normalized_type = school_type.strip().lower()
+    if normalized_type not in {"negeri", "swasta"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Jenis sekolah harus negeri atau swasta.",
+        )
+    rules = await db.get(DraftRkasBospRules, normalized_type)
+    return {
+        "status": "success",
+        "school_type": normalized_type,
+        "components": rules.components
+        if rules
+        else [
+            {
+                "code": "01",
+                "description": "",
+                "minimum_percent": None,
+                "maximum_percent": None,
+                "subactivities": [],
+            }
+        ],
+    }
+
+
+@api_router.put("/rkas/draft/bosp-rules")
+async def save_draft_rkas_bosp_rules(
+    request: DraftRkasBospRulesRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    school_type = request.school_type.strip().lower()
+    if school_type not in {"negeri", "swasta"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Jenis sekolah harus negeri atau swasta.",
+        )
+    if not request.components:
+        raise HTTPException(
+            status_code=400,
+            detail="Minimal satu komponen BOSP harus tersedia.",
+        )
+
+    components = []
+    seen_codes = set()
+    for component in request.components:
+        code = component.code.strip()
+        if code.isdigit() and len(code) == 1:
+            code = code.zfill(2)
+        if len(code) != 2 or not code.isdigit():
+            raise HTTPException(
+                status_code=400,
+                detail="Nomor komponen harus terdiri dari dua digit.",
+            )
+        if code in seen_codes:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Nomor komponen {code} tidak boleh berulang.",
+            )
+        seen_codes.add(code)
+
+        minimum = component.minimum_percent
+        maximum = component.maximum_percent
+        for label, value in (("minimal", minimum), ("maksimal", maximum)):
+            if value is not None and (
+                not math.isfinite(value) or value < 0 or value > 100
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Batas {label} harus antara 0 sampai 100 persen pagu.",
+                )
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise HTTPException(
+                status_code=400,
+                detail="Batas minimal tidak boleh lebih besar dari batas maksimal.",
+            )
+
+        subactivities = []
+        seen_activity_codes = set()
+        for subactivity in component.subactivities:
+            activity_code = subactivity.activity_code.strip().rstrip("./_-")
+            if not activity_code:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Kode referensi kegiatan pada suburaian wajib diisi.",
+                )
+            if activity_code in seen_activity_codes:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Kode kegiatan {activity_code} pada suburaian tidak boleh berulang.",
+                )
+            seen_activity_codes.add(activity_code)
+
+            sub_minimum = subactivity.minimum_percent
+            sub_maximum = subactivity.maximum_percent
+            for label, value in (("minimal", sub_minimum), ("maksimal", sub_maximum)):
+                if value is not None and (
+                    not math.isfinite(value) or value < 0 or value > 100
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Batas {label} subkegiatan harus antara 0 sampai 100 persen pagu.",
+                    )
+            if (
+                sub_minimum is not None
+                and sub_maximum is not None
+                and sub_minimum > sub_maximum
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Batas minimal tidak boleh lebih besar dari batas maksimal untuk kegiatan {activity_code}.",
+                )
+            subactivities.append(
+                {
+                    "activity_code": activity_code,
+                    "minimum_percent": sub_minimum,
+                    "maximum_percent": sub_maximum,
+                }
+            )
+
+        components.append(
+            {
+                "code": code,
+                "description": component.description.strip(),
+                "minimum_percent": minimum,
+                "maximum_percent": maximum,
+                "subactivities": subactivities,
+            }
+        )
+
+    rules = await db.get(DraftRkasBospRules, school_type)
+    if rules is None:
+        rules = DraftRkasBospRules(
+            school_type=school_type,
+            components=components,
+        )
+        db.add(rules)
+    else:
+        rules.components = components
+    await db.commit()
+    return {
+        "status": "success",
+        "school_type": school_type,
+        "components": components,
     }
 
 

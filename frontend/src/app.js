@@ -472,10 +472,7 @@ function populateArkasTaxScopeFilter() {
           const sourceKey = context.source_fund_id
             ? `id:${context.source_fund_id}`
             : `name:${sourceName.toLocaleLowerCase()}`;
-          return [
-            `${context.fiscal_year}:${sourceKey}`,
-            context,
-          ];
+          return [`${context.fiscal_year}:${sourceKey}`, context];
         }),
     ).values(),
   ];
@@ -1687,38 +1684,27 @@ function draftRkasStageAmount(startMonth, endMonth) {
   }, 0);
 }
 
-const DRAFT_RKAS_BOSP_COMPONENTS = [
-  ["01", "a", "Penerimaan Murid baru"],
-  ["02", "b", "Pengembangan perpustakaan"],
-  ["03", "c", "Pelaksanaan kegiatan pembelajaran dan ekstrakurikuler"],
-  ["04", "d", "Pelaksanaan kegiatan asesmen dan evaluasi pembelajaran"],
-  ["05", "e", "Pelaksanaan administrasi kegiatan sekolah"],
-  ["06", "f", "Pengembangan profesi guru dan tenaga kependidikan"],
-  ["07", "g", "Pembiayaan langganan daya dan jasa"],
-  ["08", "h", "Pemeliharaan sarana dan prasarana sekolah"],
-  ["09", "i", "Penyediaan alat multimedia pembelajaran"],
-  ["10", "j", "Penyelenggaraan kegiatan peningkatan kompetensi keahlian"],
-  ["11", "k", "Penyelenggaraan kegiatan dalam mendukung keterserapan lulusan"],
-  ["12", "l", "Pembayaran honor"],
+const DEFAULT_DRAFT_RKAS_BOSP_COMPONENTS = [
+  {
+    code: "01",
+    description: "",
+    minimum_percent: null,
+    maximum_percent: null,
+    subactivities: [],
+  },
 ];
-const DRAFT_RKAS_BOSP_MAINTENANCE_ACTIVITY =
-  "pemeliharaan prasarana lahan, bangunan dan ruang";
 let draftRkasBospSchoolType = "";
-const DRAFT_RKAS_BOSP_HONOR_ACTIVITIES = new Set([
-  "pembayaran honor guru/pendidik",
-  "pembayaran honor tenaga kependidikan (selain pendidik)",
-]);
-
-function isDraftRkasBospHonorActivity(activityName) {
-  const normalizedName = String(activityName || "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLocaleLowerCase();
-  return DRAFT_RKAS_BOSP_HONOR_ACTIVITIES.has(normalizedName);
-}
+let draftRkasBospRules = structuredClone(DEFAULT_DRAFT_RKAS_BOSP_COMPONENTS);
+let draftRkasBospRulesLoadedFor = "";
+let draftRkasBospEditingRules = null;
+let draftRkasBospExpandedComponents = new Set();
+let draftRkasBospReferenceActivities = [];
+let draftRkasBospReferenceActivitiesLoaded = false;
 
 function draftRkasActivityCode(item) {
-  const savedCode = String(item.activity_code || "").trim();
+  const savedCode = String(
+    item.activity_code || item.kode_kegiatan || "",
+  ).trim();
   if (savedCode) return savedCode;
   return (
     draftRkasActivities.find(
@@ -1728,39 +1714,199 @@ function draftRkasActivityCode(item) {
 }
 
 function draftRkasBospComponentCode(item) {
-  const activityName = String(item.activity_name || "")
-    .trim()
-    .replace(/\s+/g, " ")
-    .toLocaleLowerCase();
-  if (activityName === DRAFT_RKAS_BOSP_MAINTENANCE_ACTIVITY) return "08";
-
-  const digits = draftRkasActivityCode(item).replace(/\D/g, "");
-  if (digits.length !== 6) return "";
-  const componentCode = digits.slice(2, 4);
-  return DRAFT_RKAS_BOSP_COMPONENTS.some(([code]) => code === componentCode)
-    ? componentCode
-    : "";
+  const activityCode = draftRkasActivityCode(item);
+  const segments = activityCode.split(/[./_-]+/).filter(Boolean);
+  if (segments.length >= 2 && /^\d{1,2}$/.test(segments[1])) {
+    return segments[1].padStart(2, "0");
+  }
+  const digits = activityCode.replace(/\D/g, "");
+  return digits.length >= 4 ? digits.slice(2, 4) : "";
 }
 
-function showDraftRkasBospRecap() {
+function draftRkasBospActivityKey(activityCode) {
+  return String(activityCode || "")
+    .trim()
+    .replace(/[./_-]+$/, "");
+}
+
+function draftRkasBospSubactivities(componentCode) {
+  const normalizedCode = String(componentCode || "")
+    .trim()
+    .padStart(2, "0");
+  const activities = new Map();
+  const references = draftRkasActivities.length
+    ? draftRkasActivities
+    : draftRkasBospReferenceActivities;
+  for (const activity of references) {
+    if (draftRkasBospComponentCode(activity) !== normalizedCode) continue;
+    const name = String(activity.nama_kegiatan || "").trim();
+    const activityCode = String(activity.kode_kegiatan || "").trim();
+    if (name)
+      activities.set(`${activityCode}\u0000${name}`, [name, activityCode]);
+  }
+  return [...activities.values()];
+}
+
+function ensureDraftRkasBospSubactivityRules(component) {
+  if (!Array.isArray(component.subactivities)) component.subactivities = [];
+  for (const [, activityCode] of draftRkasBospSubactivities(component.code)) {
+    const activityKey = draftRkasBospActivityKey(activityCode);
+    if (
+      !component.subactivities.some(
+        (rule) => draftRkasBospActivityKey(rule.activity_code) === activityKey,
+      )
+    ) {
+      component.subactivities.push({
+        activity_code: activityKey,
+        minimum_percent: null,
+        maximum_percent: null,
+      });
+    }
+  }
+}
+
+async function loadDraftRkasBospReferenceActivities() {
+  if (draftRkasBospReferenceActivitiesLoaded) return;
+  const response = await apiFetch(`${API_BASE}/master-kegiatan`);
+  const result = await response.json();
+  if (!response.ok || result.status !== "success") {
+    throw new Error(result.detail || "Gagal memuat referensi kegiatan.");
+  }
+  draftRkasBospReferenceActivities = (result.data || [])
+    .map((activity) => ({
+      kode_kegiatan: String(activity.kode_kegiatan || "").trim(),
+      nama_kegiatan: String(activity.nama_kegiatan || "").trim(),
+    }))
+    .filter((activity) => activity.kode_kegiatan && activity.nama_kegiatan);
+  draftRkasBospReferenceActivitiesLoaded = true;
+}
+
+function draftRkasBospRuleStatus(amount, rule, budget) {
+  const minimum = Number(rule.minimum_percent);
+  const maximum = Number(rule.maximum_percent);
+  const hasMinimum =
+    rule.minimum_percent !== null &&
+    rule.minimum_percent !== undefined &&
+    rule.minimum_percent !== "";
+  const hasMaximum =
+    rule.maximum_percent !== null &&
+    rule.maximum_percent !== undefined &&
+    rule.maximum_percent !== "";
+  if (!hasMinimum && !hasMaximum) return "Bebas";
+  if (!budget) return "Pagu belum tersedia";
+  if (hasMinimum && amount < (budget * minimum) / 100) {
+    return `Kurang ${formatRupiah((budget * minimum) / 100 - amount)}`;
+  }
+  if (hasMaximum && amount > (budget * maximum) / 100) {
+    return `Melebihi ${formatRupiah(amount - (budget * maximum) / 100)}`;
+  }
+  return "Sesuai ketentuan";
+}
+
+function draftRkasBospComponentRows(
+  components,
+  totalsByComponent,
+  countsByComponent,
+  totalsByActivity,
+  countsByActivity,
+  budget,
+  editing,
+) {
+  return components
+    .map((component, index) => {
+      const code = String(component.code || "")
+        .trim()
+        .padStart(2, "0");
+      const amount = totalsByComponent.get(code) || 0;
+      const subactivities = draftRkasBospSubactivities(code);
+      const minimum = component.minimum_percent;
+      const maximum = component.maximum_percent;
+      const status = draftRkasBospRuleStatus(amount, component, budget);
+      const expanded = draftRkasBospExpandedComponents.has(index);
+      const componentRow = `<tr>
+        <td>${editing ? `<input class="form-control draft-rkas-bosp-input draft-rkas-bosp-code" maxlength="2" inputmode="numeric" aria-label="Nomor komponen" value="${idnEscapeHtml(code)}" oninput="updateDraftRkasBospComponent(${index},'code',this.value)" onchange="refreshDraftRkasBospComponentSubactivities(${index})">` : `<strong>${idnEscapeHtml(code)}</strong>`}</td>
+        <td><div>${editing ? `<input class="form-control draft-rkas-bosp-input" aria-label="Uraian komponen" placeholder="Uraian komponen (opsional)" value="${idnEscapeHtml(component.description || "")}" oninput="updateDraftRkasBospComponent(${index},'description',this.value)">` : idnEscapeHtml(component.description || "Belum diisi")}</div><button type="button" class="draft-rkas-bosp-expand-button" aria-label="Tampilkan referensi kegiatan komponen ${idnEscapeHtml(code)}" aria-expanded="${expanded}" onclick="toggleDraftRkasBospSubactivities(${index})"><span class="draft-rkas-bosp-expand-arrow" aria-hidden="true">&gt;</span><span>${subactivities.length} sub komponen</span></button></td>
+        <td class="draft-rkas-bosp-number">${formatRupiah(amount)}<small>${countsByComponent.get(code) || 0} baris</small></td>
+        <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas minimal persen pagu" placeholder="Bebas" value="${minimum ?? ""}" oninput="updateDraftRkasBospComponent(${index},'minimum_percent',this.value)">` : minimum == null ? "—" : `${minimum}% (${formatRupiah((budget * Number(minimum)) / 100)})`}</td>
+        <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas maksimal persen pagu" placeholder="Bebas" value="${maximum ?? ""}" oninput="updateDraftRkasBospComponent(${index},'maximum_percent',this.value)">` : maximum == null ? "—" : `${maximum}% (${formatRupiah((budget * Number(maximum)) / 100)})`}<small class="draft-rkas-bosp-status ${status === "Bebas" || status === "Sesuai ketentuan" ? "is-valid" : "is-warning"}">${idnEscapeHtml(status)}</small></td>
+        ${editing ? `<td><button type="button" class="btn btn-danger btn-sm draft-rkas-bosp-delete-button" aria-label="Hapus komponen ${idnEscapeHtml(code)}" title="Hapus komponen" ${components.length <= 1 ? "disabled" : ""} onclick="removeDraftRkasBospComponent(${index})">${iconSvg("trash", 14)}</button></td>` : ""}
+      </tr>`;
+      const subactivityRows = expanded
+        ? subactivities.length
+          ? subactivities
+              .map(([name, activityCode]) => {
+                const activityKey = draftRkasBospActivityKey(activityCode);
+                const subactivityIndex = (
+                  component.subactivities || []
+                ).findIndex(
+                  (rule) =>
+                    draftRkasBospActivityKey(rule.activity_code) ===
+                    activityKey,
+                );
+                const rule = component.subactivities?.[subactivityIndex];
+                const subactivityAmount =
+                  totalsByActivity.get(activityKey) || 0;
+                const hasMinimum =
+                  rule?.minimum_percent !== null &&
+                  rule?.minimum_percent !== undefined &&
+                  rule?.minimum_percent !== "";
+                const hasMaximum =
+                  rule?.maximum_percent !== null &&
+                  rule?.maximum_percent !== undefined &&
+                  rule?.maximum_percent !== "";
+                const subactivityStatus = draftRkasBospRuleStatus(
+                  subactivityAmount,
+                  rule || { minimum_percent: null, maximum_percent: null },
+                  budget,
+                );
+                return `<tr class="draft-rkas-bosp-subactivity-row">
+                  <td></td>
+                  <td class="draft-rkas-bosp-subactivity-name"><code>${idnEscapeHtml(activityCode || "-")}</code> ${idnEscapeHtml(name)}</td>
+                  <td class="draft-rkas-bosp-number">${formatRupiah(subactivityAmount)}<small>${countsByActivity.get(activityKey) || 0} baris</small></td>
+                  <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas minimal persen pagu untuk ${idnEscapeHtml(name)}" placeholder="Bebas" value="${rule?.minimum_percent ?? ""}" oninput="updateDraftRkasBospSubactivity(${index},${subactivityIndex},'minimum_percent',this.value)">` : hasMinimum ? `${rule.minimum_percent}%` : "—"}</td>
+                  <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas maksimal persen pagu untuk ${idnEscapeHtml(name)}" placeholder="Bebas" value="${rule?.maximum_percent ?? ""}" oninput="updateDraftRkasBospSubactivity(${index},${subactivityIndex},'maximum_percent',this.value)">` : hasMaximum ? `${rule.maximum_percent}%` : "—"}<small class="draft-rkas-bosp-status ${subactivityStatus === "Bebas" || subactivityStatus === "Sesuai ketentuan" ? "is-valid" : "is-warning"}">${idnEscapeHtml(subactivityStatus)}</small></td>
+                  ${editing ? "<td></td>" : ""}
+                </tr>`;
+              })
+              .join("")
+          : `<tr class="draft-rkas-bosp-subactivity-row"><td></td><td colspan="${editing ? 5 : 4}" class="draft-rkas-bosp-muted">Tidak ada referensi kegiatan untuk kode komponen ini.</td></tr>`
+        : "";
+      return componentRow + subactivityRows;
+    })
+    .join("");
+}
+
+async function showDraftRkasBospRecap() {
+  if (!draftRkasActivities.length && !draftRkasBospReferenceActivitiesLoaded) {
+    try {
+      await loadDraftRkasBospReferenceActivities();
+    } catch (error) {
+      showToast("Error!", error.message || "Gagal memuat referensi kegiatan.");
+    }
+  }
   const budget = Number(draftRkasBudget) || 0;
-  const totalsByComponent = new Map(
-    DRAFT_RKAS_BOSP_COMPONENTS.map(([code]) => [code, 0]),
-  );
-  const countsByComponent = new Map(
-    DRAFT_RKAS_BOSP_COMPONENTS.map(([code]) => [code, 0]),
-  );
+  const editing = draftRkasBospEditingRules !== null;
+  const components = editing ? draftRkasBospEditingRules : draftRkasBospRules;
+  const totalsByComponent = new Map(components.map(({ code }) => [code, 0]));
+  const countsByComponent = new Map(components.map(({ code }) => [code, 0]));
+  const totalsByActivity = new Map();
+  const countsByActivity = new Map();
   let unclassifiedTotal = 0;
   let unclassifiedCount = 0;
-  let honorValidationAmount = 0;
-  let honorValidationCount = 0;
 
   for (const item of draftRkasItems) {
     const componentCode = draftRkasBospComponentCode(item);
     const amount = draftRkasLineAmount(item);
-    if (isDraftRkasBospHonorActivity(item.activity_name)) {
-      honorValidationAmount += amount;
-      honorValidationCount += 1;
+    const activityKey = draftRkasBospActivityKey(draftRkasActivityCode(item));
+    if (activityKey) {
+      totalsByActivity.set(
+        activityKey,
+        (totalsByActivity.get(activityKey) || 0) + amount,
+      );
+      countsByActivity.set(
+        activityKey,
+        (countsByActivity.get(activityKey) || 0) + 1,
+      );
     }
     if (totalsByComponent.has(componentCode)) {
       totalsByComponent.set(
@@ -1777,106 +1923,295 @@ function showDraftRkasBospRecap() {
     }
   }
 
-  const libraryMinimum = budget * 0.1;
-  const maintenanceMaximum = budget * 0.2;
-  const honorMaximumRate =
-    draftRkasBospSchoolType === "negeri"
-      ? 0.2
-      : draftRkasBospSchoolType === "swasta"
-        ? 0.4
-        : null;
-  const honorMaximum =
-    honorMaximumRate === null ? null : budget * honorMaximumRate;
-  const libraryAmount = totalsByComponent.get("02") || 0;
-  const maintenanceAmount = totalsByComponent.get("08") || 0;
-  const legalStatus = (amount, limit, isMinimum) => {
-    if (!budget) {
-      return '<span class="draft-rkas-bosp-status is-unknown">Pagu belum tersedia</span>';
-    }
-    if (isMinimum) {
-      return amount >= limit
-        ? '<span class="draft-rkas-bosp-status is-valid">Memenuhi batas minimum</span>'
-        : `<span class="draft-rkas-bosp-status is-warning">Kurang ${formatRupiah(limit - amount)}</span>`;
-    }
-    return amount <= limit
-      ? '<span class="draft-rkas-bosp-status is-valid">Dalam batas</span>'
-      : `<span class="draft-rkas-bosp-status is-warning">Kurangi ${formatRupiah(amount - limit)}</span>`;
-  };
-  const componentRows = DRAFT_RKAS_BOSP_COMPONENTS.map(
-    ([code, letter, label]) => {
-      const amount = totalsByComponent.get(code) || 0;
-      let rule = "—";
-      if (code === "02") {
-        rule = `Minimal ${formatRupiah(libraryMinimum)} (10% pagu); ${legalStatus(libraryAmount, libraryMinimum, true)}`;
-      } else if (code === "08") {
-        rule = `Maksimal ${formatRupiah(maintenanceMaximum)} (20% pagu); ${legalStatus(maintenanceAmount, maintenanceMaximum, false)}`;
-      } else if (code === "12") {
-        const honorStatus =
-          honorMaximum === null
-            ? '<span class="draft-rkas-bosp-status is-unknown">Pilih status sekolah untuk menghitung batas</span>'
-            : legalStatus(honorValidationAmount, honorMaximum, false);
-        rule = `${honorMaximum === null ? "Pilih status sekolah untuk menentukan batas honor" : `Maksimal ${formatRupiah(honorMaximum)} (${honorMaximumRate * 100}% pagu)`}; ${honorStatus}`;
-      }
-      return `<tr>
-        <td>${code}</td>
-        <td>${label}</td>
-        <td class="draft-rkas-bosp-number">${formatRupiah(amount)}<small>${countsByComponent.get(code)} baris</small></td>
-        <td>${rule}</td>
-      </tr>`;
-    },
-  ).join("");
-  const sourceFundName = String(draftRkasContext?.source_fund_name || "");
-  const sourceFundWarning =
-    sourceFundName &&
-    (!/bos|bosp/i.test(sourceFundName) || !/reguler/i.test(sourceFundName))
-      ? `<p class="draft-rkas-bosp-warning">Sumber dana terpilih “${idnEscapeHtml(sourceFundName)}”. Pastikan konteksnya BOS Reguler sebelum menggunakan pemeriksaan batas Pasal 42.</p>`
-      : "";
+  const componentRows = draftRkasBospComponentRows(
+    components,
+    totalsByComponent,
+    countsByComponent,
+    totalsByActivity,
+    countsByActivity,
+    budget,
+    editing,
+  );
+  const unclassifiedRows = draftRkasItems.filter(
+    (item) => !totalsByComponent.has(draftRkasBospComponentCode(item)),
+  );
+  unclassifiedCount = unclassifiedRows.length;
+  unclassifiedTotal = unclassifiedRows.reduce(
+    (total, item) => total + draftRkasLineAmount(item),
+    0,
+  );
+  const rulesLoaded =
+    !draftRkasBospSchoolType ||
+    draftRkasBospRulesLoadedFor === draftRkasBospSchoolType;
 
   showPopup(`
     <section class="draft-rkas-bosp-popup" role="dialog" aria-modal="true" aria-labelledby="draft-rkas-bosp-title">
       <header class="draft-rkas-bosp-header">
-        <div>
-          <h3 id="draft-rkas-bosp-title">Rekap Penggunaan BOS Reguler</h3>
-          <p>Pengelompokan memakai dua digit <code>bb</code> dari kode kegiatan <code>aa.bb.cc</code>.</p>
+        <div class="draft-rkas-bosp-heading">
+          <h3 id="draft-rkas-bosp-title">Rekap Penggunaan BOSP</h3>
+          <p>Referensi kegiatan ditampilkan saat tanda <code>&gt;</code> pada uraian komponen dibuka; pencocokan memakai segmen kedua kode kegiatan.</p>
         </div>
         <label class="draft-rkas-bosp-school-control">
           Status sekolah
-          <select class="form-control" onchange="setDraftRkasBospSchoolType(this.value)">
+          <select class="form-control" onchange="setDraftRkasBospSchoolType(this.value)" ${editing ? "disabled" : ""}>
             <option value=""${draftRkasBospSchoolType ? "" : " selected"}>Pilih status sekolah</option>
-            <option value="negeri"${draftRkasBospSchoolType === "negeri" ? " selected" : ""}>Negeri (maks. 20%)</option>
-            <option value="swasta"${draftRkasBospSchoolType === "swasta" ? " selected" : ""}>Swasta (maks. 40%)</option>
+            <option value="negeri"${draftRkasBospSchoolType === "negeri" ? " selected" : ""}>Negeri</option>
+            <option value="swasta"${draftRkasBospSchoolType === "swasta" ? " selected" : ""}>Swasta</option>
           </select>
         </label>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="closePopup()" aria-label="Tutup rekap">Tutup</button>
+        <div class="draft-rkas-bosp-header-actions">
+          ${
+            editing
+              ? `<button type="button" class="btn btn-primary btn-sm draft-rkas-bosp-action-button" onclick="saveDraftRkasBospRules()" title="Simpan ketentuan">${iconSvg("save", 14)} Simpan Ketentuan</button>
+                 <button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="cancelDraftRkasBospEdit()">Batal</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="editDraftRkasBospRules()" ${!draftRkasBospSchoolType || !rulesLoaded ? "disabled" : ""} aria-label="Edit ketentuan rekap BOSP" title="${draftRkasBospSchoolType ? "Edit ketentuan" : "Pilih jenis sekolah untuk mengedit ketentuan"}">${iconSvg("edit", 15)} Edit Ketentuan</button>`
+          }
+          <button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="closePopup()" aria-label="Tutup rekap">Tutup</button>
+        </div>
       </header>
-      ${sourceFundWarning}
       <div class="draft-rkas-bosp-budget">
         <span>Pagu terpilih</span><strong>${formatRupiah(budget)}</strong>
-        <small>Rekap seluruh volume tahunan pada Draft RKAS saat ini.</small>
+        <small>Batas minimal dan maksimal bersifat opsional; jika kosong berarti bebas. Batas diisi sebagai persentase pagu.</small>
       </div>
       <div class="draft-rkas-bosp-table-scroll">
         <table class="draft-rkas-bosp-table">
-          <thead><tr><th>Komponen</th><th>Uraian Pasal 42</th><th>Jumlah draft</th><th>Batas / pemeriksaan</th></tr></thead>
+          <colgroup>
+            <col class="draft-rkas-bosp-col-component">
+            <col class="draft-rkas-bosp-col-description">
+            <col class="draft-rkas-bosp-col-amount">
+            <col class="draft-rkas-bosp-col-bound">
+            <col class="draft-rkas-bosp-col-bound">
+            ${editing ? '<col class="draft-rkas-bosp-col-action">' : ""}
+          </colgroup>
+          <thead><tr><th>Komponen</th><th>Uraian komponen</th><th>Jumlah komponen</th><th>Batas minimal (% pagu)</th><th>Batas maksimal (% pagu)</th>${editing ? "<th>Aksi</th>" : ""}</tr></thead>
           <tbody>${componentRows}
             <tr class="draft-rkas-bosp-unclassified">
-              <td>—</td><td>Belum terklasifikasi (kode kegiatan tidak ditemukan / format tidak dikenali)</td>
+              <td>—</td><td>Belum terklasifikasi (kode kegiatan tidak cocok dengan komponen yang diatur)</td>
               <td class="draft-rkas-bosp-number">${formatRupiah(unclassifiedTotal)}<small>${unclassifiedCount} baris</small></td>
-              <td>Tidak dihitung ke dalam uji batas</td>
+              <td colspan="${editing ? 3 : 2}">Tidak dihitung ke dalam batas komponen</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div class="draft-rkas-bosp-notes">
-        <p><strong>Pemeliharaan:</strong> kegiatan “Pemeliharaan Prasarana Lahan, Bangunan dan Ruang” selalu masuk komponen h untuk pemeriksaan batas 20%, sesuai arahan.</p>
-        <p><strong>Catatan:</strong> batas honor hanya memeriksa referensi “Pembayaran Honor Guru/Pendidik” dan “Pembayaran Honor Tenaga Kependidikan (selain Pendidik)”; kegiatan lain diabaikan untuk validasi honor. Pilih status sekolah agar batas maksimum honor mengikuti Pasal 42 ayat (4). Batas perpustakaan 10% ditujukan untuk penyediaan buku. Rekap ini memakai total komponen b berdasarkan kode kegiatan dan tidak memverifikasi jenis barang, syarat honor Pasal 43, bukti kebutuhan, atau larangan pendanaan ganda.</p>
-      </div>
+      ${editing ? `<div class="draft-rkas-bosp-add-row"><button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="addDraftRkasBospComponent()">${iconSvg("plus", 14)} Tambah komponen</button></div>` : ""}
     </section>`);
 }
 
-function setDraftRkasBospSchoolType(value) {
+async function setDraftRkasBospSchoolType(value) {
   if (value !== "" && value !== "negeri" && value !== "swasta") return;
   draftRkasBospSchoolType = value;
+  draftRkasBospEditingRules = null;
+  draftRkasBospExpandedComponents.clear();
+  if (!value) {
+    draftRkasBospRules = structuredClone(DEFAULT_DRAFT_RKAS_BOSP_COMPONENTS);
+    draftRkasBospRulesLoadedFor = "";
+    showDraftRkasBospRecap();
+    return;
+  }
+  draftRkasBospRules = structuredClone(DEFAULT_DRAFT_RKAS_BOSP_COMPONENTS);
+  draftRkasBospRulesLoadedFor = "";
+  try {
+    const response = await apiFetch(
+      `${API_BASE}/rkas/draft/bosp-rules?school_type=${encodeURIComponent(value)}`,
+    );
+    const result = await response.json();
+    if (!response.ok || result.status !== "success") {
+      throw new Error(result.detail || "Gagal memuat ketentuan rekap BOSP.");
+    }
+    draftRkasBospRules = result.components || [];
+    draftRkasBospRulesLoadedFor = value;
+  } catch (error) {
+    draftRkasBospRulesLoadedFor = "";
+    showToast("Error!", error.message || "Gagal memuat ketentuan rekap BOSP.");
+  }
   showDraftRkasBospRecap();
+}
+
+function editDraftRkasBospRules() {
+  if (
+    !draftRkasBospSchoolType ||
+    draftRkasBospRulesLoadedFor !== draftRkasBospSchoolType
+  ) {
+    showToast(
+      "Warning!",
+      "Pilih status sekolah dan muat ketentuannya terlebih dahulu.",
+    );
+    return;
+  }
+  draftRkasBospEditingRules = structuredClone(draftRkasBospRules);
+  draftRkasBospEditingRules.forEach(ensureDraftRkasBospSubactivityRules);
+  showDraftRkasBospRecap();
+}
+
+function updateDraftRkasBospComponent(index, field, value) {
+  const component = draftRkasBospEditingRules?.[index];
+  if (
+    !component ||
+    !["code", "description", "minimum_percent", "maximum_percent"].includes(
+      field,
+    )
+  )
+    return;
+  component[field] =
+    field === "minimum_percent" || field === "maximum_percent"
+      ? value === ""
+        ? null
+        : Number(value)
+      : value;
+}
+
+function refreshDraftRkasBospComponentSubactivities(index) {
+  const component = draftRkasBospEditingRules?.[index];
+  if (!component) return;
+  ensureDraftRkasBospSubactivityRules(component);
+}
+
+function updateDraftRkasBospSubactivity(
+  componentIndex,
+  subactivityIndex,
+  field,
+  value,
+) {
+  const subactivity =
+    draftRkasBospEditingRules?.[componentIndex]?.subactivities?.[
+      subactivityIndex
+    ];
+  if (!subactivity || !["minimum_percent", "maximum_percent"].includes(field)) {
+    return;
+  }
+  subactivity[field] = value === "" ? null : Number(value);
+}
+
+function addDraftRkasBospComponent() {
+  if (!draftRkasBospEditingRules) return;
+  const usedCodes = new Set(
+    draftRkasBospEditingRules.map((component) =>
+      String(component.code || "")
+        .trim()
+        .padStart(2, "0"),
+    ),
+  );
+  let nextCode = "";
+  for (let code = 1; code <= 99; code += 1) {
+    const candidate = String(code).padStart(2, "0");
+    if (!usedCodes.has(candidate)) {
+      nextCode = candidate;
+      break;
+    }
+  }
+  if (!nextCode) {
+    showToast("Warning!", "Semua nomor komponen 01 sampai 99 sudah digunakan.");
+    return;
+  }
+  const component = {
+    code: nextCode,
+    description: "",
+    minimum_percent: null,
+    maximum_percent: null,
+    subactivities: [],
+  };
+  ensureDraftRkasBospSubactivityRules(component);
+  draftRkasBospEditingRules.push(component);
+  showDraftRkasBospRecap();
+}
+
+function removeDraftRkasBospComponent(index) {
+  if (!draftRkasBospEditingRules || draftRkasBospEditingRules.length <= 1)
+    return;
+  draftRkasBospEditingRules.splice(index, 1);
+  draftRkasBospExpandedComponents = new Set(
+    [...draftRkasBospExpandedComponents]
+      .filter((expandedIndex) => expandedIndex !== index)
+      .map((expandedIndex) =>
+        expandedIndex > index ? expandedIndex - 1 : expandedIndex,
+      ),
+  );
+  showDraftRkasBospRecap();
+}
+
+function toggleDraftRkasBospSubactivities(index) {
+  if (draftRkasBospExpandedComponents.has(index)) {
+    draftRkasBospExpandedComponents.delete(index);
+  } else {
+    draftRkasBospExpandedComponents.add(index);
+  }
+  showDraftRkasBospRecap();
+}
+
+function cancelDraftRkasBospEdit() {
+  draftRkasBospEditingRules = null;
+  showDraftRkasBospRecap();
+}
+
+async function saveDraftRkasBospRules() {
+  if (!draftRkasBospSchoolType || !draftRkasBospEditingRules) return;
+  const components = [];
+  for (const component of draftRkasBospEditingRules) {
+    const code = String(component.code || "")
+      .trim()
+      .padStart(2, "0");
+    const subactivities = [];
+    for (const [, activityCode] of draftRkasBospSubactivities(code)) {
+      const activityKey = draftRkasBospActivityKey(activityCode);
+      const subactivity = (component.subactivities || []).find(
+        (rule) => draftRkasBospActivityKey(rule.activity_code) === activityKey,
+      );
+      const minimum = subactivity?.minimum_percent ?? null;
+      const maximum = subactivity?.maximum_percent ?? null;
+      const invalidMinimum =
+        minimum !== null &&
+        (!Number.isFinite(minimum) || minimum < 0 || minimum > 100);
+      const invalidMaximum =
+        maximum !== null &&
+        (!Number.isFinite(maximum) || maximum < 0 || maximum > 100);
+      if (
+        invalidMinimum ||
+        invalidMaximum ||
+        (minimum !== null && maximum !== null && minimum > maximum)
+      ) {
+        showToast(
+          "Warning!",
+          `Periksa batas persentase kegiatan ${activityCode}; nilai harus 0–100 dan minimal tidak boleh melebihi maksimal.`,
+        );
+        return;
+      }
+      subactivities.push({
+        activity_code: activityKey,
+        minimum_percent: minimum,
+        maximum_percent: maximum,
+      });
+    }
+    components.push({
+      ...component,
+      code,
+      description: String(component.description || "").trim(),
+      subactivities,
+    });
+  }
+  try {
+    const response = await apiFetch(`${API_BASE}/rkas/draft/bosp-rules`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        school_type: draftRkasBospSchoolType,
+        components,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok || result.status !== "success") {
+      throw new Error(result.detail || "Gagal menyimpan ketentuan rekap BOSP.");
+    }
+    draftRkasBospRules = result.components;
+    draftRkasBospRulesLoadedFor = draftRkasBospSchoolType;
+    draftRkasBospEditingRules = null;
+    showToast("Berhasil!", "Ketentuan rekap BOSP berhasil disimpan.");
+    showDraftRkasBospRecap();
+  } catch (error) {
+    showToast(
+      "Error!",
+      error.message || "Gagal menyimpan ketentuan rekap BOSP.",
+    );
+  }
 }
 
 function updateDraftRkasTotals() {
@@ -10465,6 +10800,16 @@ window.setRkasMonth = setRkasMonth;
 window.loadDraftRkas = loadDraftRkas;
 window.showDraftRkasBospRecap = showDraftRkasBospRecap;
 window.setDraftRkasBospSchoolType = setDraftRkasBospSchoolType;
+window.editDraftRkasBospRules = editDraftRkasBospRules;
+window.updateDraftRkasBospComponent = updateDraftRkasBospComponent;
+window.refreshDraftRkasBospComponentSubactivities =
+  refreshDraftRkasBospComponentSubactivities;
+window.updateDraftRkasBospSubactivity = updateDraftRkasBospSubactivity;
+window.addDraftRkasBospComponent = addDraftRkasBospComponent;
+window.removeDraftRkasBospComponent = removeDraftRkasBospComponent;
+window.toggleDraftRkasBospSubactivities = toggleDraftRkasBospSubactivities;
+window.cancelDraftRkasBospEdit = cancelDraftRkasBospEdit;
+window.saveDraftRkasBospRules = saveDraftRkasBospRules;
 window.addDraftRkasRow = addDraftRkasRow;
 window.duplicateDraftRkasItem = duplicateDraftRkasItem;
 window.populateDraftRkasBarangOptions = populateDraftRkasBarangOptions;

@@ -66,3 +66,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+
+## Repository workflow
+
+Before starting work, follow the repository-wide [AGENTS.md](../AGENTS.md): inspect and read only the relevant skill instructions in `skills/` before analysis or changes, then append a detailed result to `logs/agent-work-log.md` with the timestamp, work type, affected files and line references, status, and validation outcome.

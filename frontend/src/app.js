@@ -334,6 +334,23 @@ const DRAFT_RKAS_MONTHS = [
   "Nov",
   "Des",
 ];
+const DRAFT_RKAS_COLUMN_WIDTHS_KEY = "draft-rkas-column-widths-v1";
+const DRAFT_RKAS_FROZEN_COLUMNS_KEY = "draft-rkas-frozen-columns-v1";
+const DRAFT_RKAS_DEFAULT_COLUMN_WIDTHS = [
+  245, 240, 130, 230,
+  ...Array(12).fill(76),
+  76, 170, 155, 84,
+];
+const DRAFT_RKAS_MIN_COLUMN_WIDTHS = [
+  140, 140, 100, 140,
+  ...Array(12).fill(52),
+  60, 110, 120, 80,
+];
+const DRAFT_RKAS_MAX_COLUMN_WIDTHS = [
+  560, 560, 300, 600,
+  ...Array(12).fill(150),
+  160, 320, 320, 180,
+];
 
 function scopeFilterValue(context) {
   return encodeURIComponent(
@@ -1741,8 +1758,10 @@ function draftRkasBospSubactivities(componentCode) {
     if (draftRkasBospComponentCode(activity) !== normalizedCode) continue;
     const name = String(activity.nama_kegiatan || "").trim();
     const activityCode = String(activity.kode_kegiatan || "").trim();
-    if (name)
-      activities.set(`${activityCode}\u0000${name}`, [name, activityCode]);
+    const activityKey = draftRkasBospActivityKey(activityCode);
+    if (name && activityKey && !activities.has(activityKey)) {
+      activities.set(activityKey, [name, activityCode]);
+    }
   }
   return [...activities.values()];
 }
@@ -1803,6 +1822,73 @@ function draftRkasBospRuleStatus(amount, rule, budget) {
   return "Sesuai ketentuan";
 }
 
+function draftRkasBospAggregateSubactivityRules(
+  component,
+  totalsByActivity,
+  budget,
+) {
+  const references = draftRkasBospSubactivities(component.code);
+  let minimumCount = 0;
+  let maximumCount = 0;
+  let configuredCount = 0;
+  let minimumTotal = 0;
+  let maximumTotal = 0;
+  let minimumDeficit = 0;
+  let maximumExcess = 0;
+
+  for (const [, activityCode] of references) {
+    const activityKey = draftRkasBospActivityKey(activityCode);
+    const rule = (component.subactivities || []).find(
+      (item) => draftRkasBospActivityKey(item.activity_code) === activityKey,
+    );
+    const hasMinimum =
+      rule?.minimum_percent !== null &&
+      rule?.minimum_percent !== undefined &&
+      rule?.minimum_percent !== "";
+    const hasMaximum =
+      rule?.maximum_percent !== null &&
+      rule?.maximum_percent !== undefined &&
+      rule?.maximum_percent !== "";
+    const amount = totalsByActivity.get(activityKey) || 0;
+
+    if (hasMinimum) {
+      minimumCount += 1;
+      minimumTotal += Number(rule.minimum_percent);
+      if (budget > 0) {
+        minimumDeficit += Math.max(
+          0,
+          (budget * Number(rule.minimum_percent)) / 100 - amount,
+        );
+      }
+    }
+    if (hasMaximum) {
+      maximumCount += 1;
+      maximumTotal += Number(rule.maximum_percent);
+      if (budget > 0) {
+        maximumExcess += Math.max(
+          0,
+          amount - (budget * Number(rule.maximum_percent)) / 100,
+        );
+      }
+    }
+    if (hasMinimum || hasMaximum) configuredCount += 1;
+  }
+
+  return {
+    totalCount: references.length,
+    configuredCount,
+    minimumCount,
+    maximumCount,
+    minimumDeficit,
+    maximumExcess,
+    minimumPercent: minimumCount ? minimumTotal : null,
+    maximumPercent:
+      references.length > 0 && maximumCount === references.length
+        ? maximumTotal
+        : null,
+  };
+}
+
 function draftRkasBospComponentRows(
   components,
   totalsByComponent,
@@ -1811,9 +1897,12 @@ function draftRkasBospComponentRows(
   countsByActivity,
   budget,
   editing,
+  startIndex = 0,
+  totalComponentCount = components.length,
 ) {
   return components
-    .map((component, index) => {
+    .map((component, localIndex) => {
+      const index = startIndex + localIndex;
       const code = String(component.code || "")
         .trim()
         .padStart(2, "0");
@@ -1821,15 +1910,83 @@ function draftRkasBospComponentRows(
       const subactivities = draftRkasBospSubactivities(code);
       const minimum = component.minimum_percent;
       const maximum = component.maximum_percent;
-      const status = draftRkasBospRuleStatus(amount, component, budget);
+      const aggregateRules =
+        draftRkasBospAggregateSubactivityRules(
+          component,
+          totalsByActivity,
+          budget,
+        );
+      const hasComponentRule = minimum != null || maximum != null;
+      const componentStatus = draftRkasBospRuleStatus(
+        amount,
+        { minimum_percent: minimum, maximum_percent: maximum },
+        budget,
+      );
+      const hasComponentViolation =
+        hasComponentRule &&
+        componentStatus !== "Sesuai ketentuan" &&
+        componentStatus !== "Bebas";
+      const hasSubactivityRules = aggregateRules.configuredCount > 0;
+      const subactivityStatus =
+        budget <= 0
+          ? "Pagu belum tersedia"
+          : [
+                aggregateRules.minimumDeficit > 0
+                  ? `Kurang ${formatRupiah(aggregateRules.minimumDeficit)}`
+                  : "",
+                aggregateRules.maximumExcess > 0
+                  ? `Melebihi ${formatRupiah(aggregateRules.maximumExcess)}`
+                  : "",
+              ]
+              .filter(Boolean)
+              .join("; ") || "Sesuai ketentuan";
+      const hasSubactivityViolation =
+        hasSubactivityRules && subactivityStatus !== "Sesuai ketentuan";
+      const status =
+        hasComponentViolation && hasSubactivityViolation
+          ? componentStatus === "Pagu belum tersedia" &&
+            subactivityStatus === "Pagu belum tersedia"
+            ? componentStatus
+            : `Komponen: ${componentStatus}; sub: ${subactivityStatus}`
+          : hasComponentViolation
+            ? componentStatus
+            : hasSubactivityViolation
+              ? `Sub: ${subactivityStatus}`
+              : hasComponentRule || hasSubactivityRules
+                ? "Sesuai ketentuan"
+                : "Bebas";
+      const aggregateMinimumNote =
+        aggregateRules.minimumPercent === null
+          ? ""
+          : `<small class="draft-rkas-bosp-derived-rule">Agregat sub: ${aggregateRules.minimumPercent}% (${formatRupiah((budget * aggregateRules.minimumPercent) / 100)})</small>`;
+      const aggregateMaximumNote =
+        aggregateRules.maximumPercent !== null
+          ? `<small class="draft-rkas-bosp-derived-rule">Agregat sub: ${aggregateRules.maximumPercent}% (${formatRupiah((budget * aggregateRules.maximumPercent) / 100)})</small>`
+          : aggregateRules.maximumCount > 0
+            ? `<small class="draft-rkas-bosp-derived-rule">Diterapkan pada ${aggregateRules.maximumCount}/${aggregateRules.totalCount} subkomponen</small>`
+            : "";
+      const minimumDisplay =
+        minimum != null
+          ? `${minimum}% (${formatRupiah((budget * Number(minimum)) / 100)})`
+          : aggregateRules.minimumPercent == null
+            ? "—"
+            : `${aggregateRules.minimumPercent}% (total sub · ${formatRupiah((budget * aggregateRules.minimumPercent) / 100)})`;
+      const maximumDisplay =
+        maximum != null
+          ? `${maximum}% (${formatRupiah((budget * Number(maximum)) / 100)})`
+          : aggregateRules.maximumPercent != null
+            ? `${aggregateRules.maximumPercent}% (total sub · ${formatRupiah((budget * aggregateRules.maximumPercent) / 100)})`
+            : aggregateRules.maximumCount > 0
+              ? `Diatur pada ${aggregateRules.maximumCount}/${aggregateRules.totalCount} subkomponen`
+              : "—";
       const expanded = draftRkasBospExpandedComponents.has(index);
       const componentRow = `<tr>
         <td>${editing ? `<input class="form-control draft-rkas-bosp-input draft-rkas-bosp-code" maxlength="2" inputmode="numeric" aria-label="Nomor komponen" value="${idnEscapeHtml(code)}" oninput="updateDraftRkasBospComponent(${index},'code',this.value)" onchange="refreshDraftRkasBospComponentSubactivities(${index})">` : `<strong>${idnEscapeHtml(code)}</strong>`}</td>
         <td><div>${editing ? `<input class="form-control draft-rkas-bosp-input" aria-label="Uraian komponen" placeholder="Uraian komponen (opsional)" value="${idnEscapeHtml(component.description || "")}" oninput="updateDraftRkasBospComponent(${index},'description',this.value)">` : idnEscapeHtml(component.description || "Belum diisi")}</div><button type="button" class="draft-rkas-bosp-expand-button" aria-label="Tampilkan referensi kegiatan komponen ${idnEscapeHtml(code)}" aria-expanded="${expanded}" onclick="toggleDraftRkasBospSubactivities(${index})"><span class="draft-rkas-bosp-expand-arrow" aria-hidden="true">&gt;</span><span>${subactivities.length} sub komponen</span></button></td>
         <td class="draft-rkas-bosp-number">${formatRupiah(amount)}<small>${countsByComponent.get(code) || 0} baris</small></td>
-        <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas minimal persen pagu" placeholder="Bebas" value="${minimum ?? ""}" oninput="updateDraftRkasBospComponent(${index},'minimum_percent',this.value)">` : minimum == null ? "—" : `${minimum}% (${formatRupiah((budget * Number(minimum)) / 100)})`}</td>
-        <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas maksimal persen pagu" placeholder="Bebas" value="${maximum ?? ""}" oninput="updateDraftRkasBospComponent(${index},'maximum_percent',this.value)">` : maximum == null ? "—" : `${maximum}% (${formatRupiah((budget * Number(maximum)) / 100)})`}<small class="draft-rkas-bosp-status ${status === "Bebas" || status === "Sesuai ketentuan" ? "is-valid" : "is-warning"}">${idnEscapeHtml(status)}</small></td>
-        ${editing ? `<td><button type="button" class="btn btn-danger btn-sm draft-rkas-bosp-delete-button" aria-label="Hapus komponen ${idnEscapeHtml(code)}" title="Hapus komponen" ${components.length <= 1 ? "disabled" : ""} onclick="removeDraftRkasBospComponent(${index})">${iconSvg("trash", 14)}</button></td>` : ""}
+        <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas minimal persen pagu" placeholder="Bebas" value="${minimum ?? ""}" oninput="updateDraftRkasBospComponent(${index},'minimum_percent',this.value)">` : minimumDisplay}${editing && minimum == null ? aggregateMinimumNote : ""}</td>
+        <td>${editing ? `<input class="form-control draft-rkas-bosp-input" type="number" min="0" max="100" step="0.1" aria-label="Batas maksimal persen pagu" placeholder="Bebas" value="${maximum ?? ""}" oninput="updateDraftRkasBospComponent(${index},'maximum_percent',this.value)">` : maximumDisplay}${editing && maximum == null ? aggregateMaximumNote : ""}<small class="draft-rkas-bosp-status ${status === "Bebas" || status === "Sesuai ketentuan" ? "is-valid" : "is-warning"}">${idnEscapeHtml(status)}</small></td>
+        ${editing ? `<td><button type="button" class="btn btn-danger btn-sm draft-rkas-bosp-delete-button" aria-label="Hapus komponen ${idnEscapeHtml(code)}" title="Hapus komponen" ${totalComponentCount <= 1 ? "disabled" : ""} onclick="removeDraftRkasBospComponent(${index})">${iconSvg("trash", 14)}</button></td>` : ""}
       </tr>`;
       const subactivityRows = expanded
         ? subactivities.length
@@ -1983,7 +2140,7 @@ async function showDraftRkasBospRecap() {
             <col class="draft-rkas-bosp-col-bound">
             ${editing ? '<col class="draft-rkas-bosp-col-action">' : ""}
           </colgroup>
-          <thead><tr><th>Komponen</th><th>Uraian komponen</th><th>Jumlah komponen</th><th>Batas minimal (% pagu)</th><th>Batas maksimal (% pagu)</th>${editing ? "<th>Aksi</th>" : ""}</tr></thead>
+          <thead><tr><th>Komponen</th><th>Uraian komponen</th><th>Jumlah Anggaran</th><th>Batas minimal (% pagu)</th><th>Batas maksimal (% pagu)</th>${editing ? "<th>Aksi</th>" : ""}</tr></thead>
           <tbody>${componentRows}
             <tr class="draft-rkas-bosp-unclassified">
               <td>—</td><td>Belum terklasifikasi (kode kegiatan tidak cocok dengan komponen yang diatur)</td>
@@ -2082,6 +2239,72 @@ function updateDraftRkasBospSubactivity(
   subactivity[field] = value === "" ? null : Number(value);
 }
 
+function insertDraftRkasBospComponentRow(index) {
+  const tableBody = document.querySelector(".draft-rkas-bosp-table tbody");
+  const unclassifiedRow = tableBody?.querySelector(
+    ".draft-rkas-bosp-unclassified",
+  );
+  const component = draftRkasBospEditingRules?.[index];
+  if (!tableBody || !unclassifiedRow || !component) return false;
+
+  const code = String(component.code || "")
+    .trim()
+    .padStart(2, "0");
+  let amount = 0;
+  let count = 0;
+  for (const item of draftRkasItems) {
+    if (draftRkasBospComponentCode(item) !== code) continue;
+    amount += draftRkasLineAmount(item);
+    count += 1;
+  }
+  const rows = draftRkasBospComponentRows(
+    [component],
+    new Map([[code, amount]]),
+    new Map([[code, count]]),
+    new Map(),
+    new Map(),
+    Number(draftRkasBudget) || 0,
+    true,
+    index,
+    draftRkasBospEditingRules.length,
+  );
+  const pendingRows = document.createElement("tbody");
+  pendingRows.innerHTML = rows;
+  const newRow = pendingRows.firstElementChild;
+  if (!newRow) return false;
+  tableBody.insertBefore(newRow, unclassifiedRow);
+  tableBody
+    .querySelectorAll(".draft-rkas-bosp-delete-button")
+    .forEach((button) => {
+      button.disabled = draftRkasBospEditingRules.length <= 1;
+    });
+
+  const configuredCodes = new Set(
+    draftRkasBospEditingRules.map((item) =>
+      String(item.code || "")
+        .trim()
+        .padStart(2, "0"),
+    ),
+  );
+  const unclassifiedItems = draftRkasItems.filter(
+    (item) => !configuredCodes.has(draftRkasBospComponentCode(item)),
+  );
+  const unclassifiedAmount = unclassifiedItems.reduce(
+    (total, item) => total + draftRkasLineAmount(item),
+    0,
+  );
+  const amountCell = unclassifiedRow.querySelector(".draft-rkas-bosp-number");
+  if (amountCell) {
+    amountCell.innerHTML = `${formatRupiah(unclassifiedAmount)}<small>${unclassifiedItems.length} baris</small>`;
+  }
+
+  newRow.scrollIntoView({ block: "nearest" });
+  const codeInput = newRow.querySelector(".draft-rkas-bosp-code");
+  codeInput?.focus();
+  codeInput?.select();
+  return true;
+}
+
 function addDraftRkasBospComponent() {
   if (!draftRkasBospEditingRules) return;
   const usedCodes = new Set(
@@ -2112,7 +2335,10 @@ function addDraftRkasBospComponent() {
   };
   ensureDraftRkasBospSubactivityRules(component);
   draftRkasBospEditingRules.push(component);
-  showDraftRkasBospRecap();
+  if (!insertDraftRkasBospComponentRow(draftRkasBospEditingRules.length - 1)) {
+    draftRkasBospEditingRules.pop();
+    showToast("Error!", "Baris komponen baru tidak dapat ditampilkan.");
+  }
 }
 
 function removeDraftRkasBospComponent(index) {
@@ -3653,7 +3879,7 @@ function draftRkasRowHtml(item, itemIndex) {
   const priceError = draftRkasPriceError(item);
   return `
     <tr data-draft-rkas-row="${itemIndex}">
-      <td>
+      <td data-draft-rkas-column="0">
         <div class="draft-rkas-activity-cell">
           <div class="draft-rkas-dropdown-cell">
             <input class="draft-rkas-dropdown draft-rkas-suggestion-input draft-rkas-activity-input"
@@ -3673,20 +3899,20 @@ function draftRkasRowHtml(item, itemIndex) {
           ${draftRkasCopyButton(activityName, "nama kegiatan", true)}
         </div>
       </td>
-      <td><textarea class="draft-rkas-control draft-rkas-explanation" rows="2"
+      <td data-draft-rkas-column="1"><textarea class="draft-rkas-control draft-rkas-explanation" rows="2"
         aria-label="Penjelasan kegiatan ${escapeSpjFormValue(itemName)}"
         oninput="updateDraftRkasText(${itemIndex},'explanation',this.value)">${escapeSpjFormValue(item.explanation || "")}</textarea></td>
-      <td class="draft-rkas-account">${draftRkasAccountCell(item)}</td>
-      <td class="draft-rkas-item">${draftRkasItemCell(item, itemIndex)}</td>
+      <td data-draft-rkas-column="2" class="draft-rkas-account">${draftRkasAccountCell(item)}</td>
+      <td data-draft-rkas-column="3" class="draft-rkas-item">${draftRkasItemCell(item, itemIndex)}</td>
       ${DRAFT_RKAS_MONTHS.map(
         (month, monthIndex) => `
-          <td><input class="draft-rkas-control draft-rkas-volume" type="number" min="0" step="any"
+          <td data-draft-rkas-column="${monthIndex + 4}"><input class="draft-rkas-control draft-rkas-volume" type="number" min="0" step="any"
             aria-label="Volume ${month} ${escapeSpjFormValue(itemName)}"
             value="${escapeSpjFormValue(item.monthly_volumes[monthIndex] || "")}"
             oninput="updateDraftRkasVolume(${itemIndex},${monthIndex},this.value)"></td>`,
       ).join("")}
-      <td class="draft-rkas-unit">${draftRkasUnitCell(item, itemIndex)}</td>
-      <td class="draft-rkas-price-cell">
+      <td data-draft-rkas-column="16" class="draft-rkas-unit">${draftRkasUnitCell(item, itemIndex)}</td>
+      <td data-draft-rkas-column="17" class="draft-rkas-price-cell">
         <input id="draft-rkas-price-${itemIndex}" class="draft-rkas-control draft-rkas-price${priceError ? " is-invalid" : ""}" type="text" inputmode="numeric" autocomplete="off"
           aria-label="Harga satuan ${escapeSpjFormValue(itemName)}"
           aria-invalid="${Boolean(priceError)}"
@@ -3696,8 +3922,8 @@ function draftRkasRowHtml(item, itemIndex) {
         <small>${draftRkasPriceHint(item)}</small>
         <small id="draft-rkas-price-error-${itemIndex}" class="draft-rkas-price-error"${priceError ? "" : " hidden"}>${escapeSpjFormValue(priceError)}</small>
       </td>
-      <td id="draft-rkas-amount-${itemIndex}" class="draft-rkas-amount">${formatRupiah(draftRkasLineAmount(item))}</td>
-      <td class="draft-rkas-action">
+      <td data-draft-rkas-column="18" id="draft-rkas-amount-${itemIndex}" class="draft-rkas-amount">${formatRupiah(draftRkasLineAmount(item))}</td>
+      <td data-draft-rkas-column="19" class="draft-rkas-action">
         <div>
           <button type="button" class="btn btn-secondary btn-sm draft-rkas-duplicate" onclick="duplicateDraftRkasItem(${itemIndex})">Duplikat</button>
           <button type="button" class="btn btn-danger btn-sm draft-rkas-remove" onclick="removeDraftRkasItem(${itemIndex})">Hapus</button>
@@ -3717,6 +3943,176 @@ function updateDraftRkasSaveButton() {
     : "";
 }
 
+function getDraftRkasColumnWidths() {
+  let savedWidths = null;
+  try {
+    savedWidths = JSON.parse(
+      localStorage.getItem(DRAFT_RKAS_COLUMN_WIDTHS_KEY) || "null",
+    );
+  } catch {
+    savedWidths = null;
+  }
+  return DRAFT_RKAS_DEFAULT_COLUMN_WIDTHS.map((defaultWidth, index) => {
+    const savedWidth = Number(savedWidths?.[index]);
+    return Number.isFinite(savedWidth)
+      ? Math.min(
+          DRAFT_RKAS_MAX_COLUMN_WIDTHS[index],
+          Math.max(DRAFT_RKAS_MIN_COLUMN_WIDTHS[index], savedWidth),
+        )
+      : defaultWidth;
+  });
+}
+
+function getDraftRkasFrozenColumnCount() {
+  const count = Number(
+    localStorage.getItem(DRAFT_RKAS_FROZEN_COLUMNS_KEY) || 0,
+  );
+  return Number.isInteger(count)
+    ? Math.min(DRAFT_RKAS_DEFAULT_COLUMN_WIDTHS.length, Math.max(0, count))
+    : 0;
+}
+
+function applyDraftRkasTableLayout(table, widths, frozenColumnCount) {
+  const scroll = table.closest(".draft-rkas-table-scroll");
+  const columns = table.querySelectorAll("colgroup col");
+  widths.forEach((width, index) => {
+    if (columns[index]) columns[index].style.width = `${width}px`;
+  });
+  table.style.width = `${Math.max(
+    widths.reduce((total, width) => total + width, 0),
+    scroll?.clientWidth || 0,
+  )}px`;
+
+  const offsets = [];
+  widths.reduce((left, width, index) => {
+    offsets[index] = left;
+    return left + width;
+  }, 0);
+  table.querySelectorAll("[data-draft-rkas-column]").forEach((cell) => {
+    const columnIndex = Number(cell.dataset.draftRkasColumn);
+    const frozen = columnIndex < frozenColumnCount;
+    cell.classList.toggle("is-frozen", frozen);
+    cell.classList.toggle(
+      "is-frozen-edge",
+      frozen && columnIndex === frozenColumnCount - 1,
+    );
+    if (frozen) {
+      cell.style.position = "sticky";
+      cell.style.left = `${offsets[columnIndex]}px`;
+      cell.style.zIndex = cell.closest("thead") ? "6" : "2";
+    } else {
+      cell.style.removeProperty("position");
+      cell.style.removeProperty("left");
+      cell.style.removeProperty("z-index");
+    }
+  });
+}
+
+function bindDraftRkasColumnResizers(table) {
+  const widths = getDraftRkasColumnWidths();
+  const frozenColumnCount = getDraftRkasFrozenColumnCount();
+  applyDraftRkasTableLayout(table, widths, frozenColumnCount);
+  updateDraftRkasFreezeButtons(table, frozenColumnCount);
+  table.querySelectorAll(".draft-rkas-freeze-column").forEach((button) => {
+    button.addEventListener("click", () => {
+      const columnIndex = Number(button.dataset.columnIndex);
+      const currentCount = getDraftRkasFrozenColumnCount();
+      const nextCount =
+        currentCount === columnIndex + 1 ? 0 : columnIndex + 1;
+      localStorage.setItem(
+        DRAFT_RKAS_FROZEN_COLUMNS_KEY,
+        String(nextCount),
+      );
+      updateDraftRkasFreezeButtons(table, nextCount);
+      applyDraftRkasTableLayout(table, widths, nextCount);
+    });
+  });
+  table.querySelectorAll(".draft-rkas-column-resizer").forEach((handle) => {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const columnIndex = Number(handle.dataset.columnIndex);
+      const startX = event.clientX;
+      const startWidth = widths[columnIndex];
+      document.body.classList.add("is-resizing-draft-rkas-column");
+
+      const onMove = (moveEvent) => {
+        widths[columnIndex] = Math.min(
+          DRAFT_RKAS_MAX_COLUMN_WIDTHS[columnIndex],
+          Math.max(
+            DRAFT_RKAS_MIN_COLUMN_WIDTHS[columnIndex],
+            startWidth + moveEvent.clientX - startX,
+          ),
+        );
+        applyDraftRkasTableLayout(
+          table,
+          widths,
+          getDraftRkasFrozenColumnCount(),
+        );
+      };
+      const onFinish = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onFinish);
+        window.removeEventListener("pointercancel", onFinish);
+        document.body.classList.remove("is-resizing-draft-rkas-column");
+        localStorage.setItem(
+          DRAFT_RKAS_COLUMN_WIDTHS_KEY,
+          JSON.stringify(widths),
+        );
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onFinish);
+      window.addEventListener("pointercancel", onFinish);
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const columnIndex = Number(handle.dataset.columnIndex);
+      const adjustment = event.key === "ArrowRight" ? 10 : -10;
+      widths[columnIndex] = Math.min(
+        DRAFT_RKAS_MAX_COLUMN_WIDTHS[columnIndex],
+        Math.max(
+          DRAFT_RKAS_MIN_COLUMN_WIDTHS[columnIndex],
+          widths[columnIndex] + adjustment,
+        ),
+      );
+      localStorage.setItem(
+        DRAFT_RKAS_COLUMN_WIDTHS_KEY,
+        JSON.stringify(widths),
+      );
+      applyDraftRkasTableLayout(
+        table,
+        widths,
+        getDraftRkasFrozenColumnCount(),
+      );
+    });
+  });
+}
+
+function updateDraftRkasFreezeButtons(table, frozenColumnCount) {
+  table.querySelectorAll(".draft-rkas-freeze-column").forEach((button) => {
+    const columnIndex = Number(button.dataset.columnIndex);
+    const columnLabel = button.dataset.columnLabel;
+    const isActive = columnIndex + 1 === frozenColumnCount;
+    button.textContent = isActive ? "Batal" : "Bekukan";
+    button.setAttribute("aria-pressed", String(isActive));
+    button.setAttribute(
+      "aria-label",
+      `${isActive ? "Batalkan pembekuan" : "Bekukan kolom"} sampai ${columnLabel}`,
+    );
+    button.title = `${isActive ? "Batalkan pembekuan kolom sampai" : "Bekukan kolom sampai"} ${columnLabel}`;
+    button.classList.toggle("is-active", isActive);
+  });
+}
+
+function draftRkasFreezeButton(index, label) {
+  return `<button type="button" class="draft-rkas-freeze-column" data-column-index="${index}" data-column-label="${escapeSpjFormValue(label)}" aria-pressed="false">Bekukan</button>`;
+}
+
+function draftRkasColumnResizer(index, label) {
+  return `<span class="draft-rkas-column-resizer" data-column-index="${index}" role="separator" aria-orientation="vertical" aria-label="Ubah lebar kolom ${label}" tabindex="0" title="Seret atau gunakan tombol panah kiri dan kanan"></span>`;
+}
+
 function renderDraftRkas() {
   const container = document.getElementById("draft-rkas-list");
   if (!container) return;
@@ -3725,19 +4121,20 @@ function renderDraftRkas() {
   container.innerHTML = `
     <div class="draft-rkas-table-scroll">
       <table class="draft-rkas-table">
+        <colgroup>${DRAFT_RKAS_DEFAULT_COLUMN_WIDTHS.map(() => "<col>").join("")}</colgroup>
         <thead>
           <tr>
-            <th rowspan="2" class="draft-rkas-activity-head">Nama Kegiatan</th>
-            <th rowspan="2" class="draft-rkas-explanation-head">Penjelasan Kegiatan</th>
-            <th rowspan="2" class="draft-rkas-account">Kode Rekening</th>
-            <th rowspan="2" class="draft-rkas-item-head">Nama Barang/Jasa</th>
+            <th rowspan="2" data-draft-rkas-column="0" class="draft-rkas-activity-head">Nama Kegiatan${draftRkasFreezeButton(0, "Nama Kegiatan")}${draftRkasColumnResizer(0, "Nama Kegiatan")}</th>
+            <th rowspan="2" data-draft-rkas-column="1" class="draft-rkas-explanation-head">Penjelasan Kegiatan${draftRkasFreezeButton(1, "Penjelasan Kegiatan")}${draftRkasColumnResizer(1, "Penjelasan Kegiatan")}</th>
+            <th rowspan="2" data-draft-rkas-column="2" class="draft-rkas-account">Kode Rekening${draftRkasFreezeButton(2, "Kode Rekening")}${draftRkasColumnResizer(2, "Kode Rekening")}</th>
+            <th rowspan="2" data-draft-rkas-column="3" class="draft-rkas-item-head">Nama Barang/Jasa${draftRkasFreezeButton(3, "Nama Barang/Jasa")}${draftRkasColumnResizer(3, "Nama Barang atau Jasa")}</th>
             <th colspan="12" class="draft-rkas-month-group">Volume per Bulan</th>
-            <th rowspan="2" class="draft-rkas-unit">Satuan</th>
-            <th rowspan="2" class="draft-rkas-price-cell">Harga Satuan</th>
-            <th rowspan="2" class="draft-rkas-amount">Harga</th>
-            <th rowspan="2" class="draft-rkas-action">Aksi</th>
+            <th rowspan="2" data-draft-rkas-column="16" class="draft-rkas-unit">Satuan${draftRkasFreezeButton(16, "Satuan")}${draftRkasColumnResizer(16, "Satuan")}</th>
+            <th rowspan="2" data-draft-rkas-column="17" class="draft-rkas-price-cell">Harga Satuan${draftRkasFreezeButton(17, "Harga Satuan")}${draftRkasColumnResizer(17, "Harga Satuan")}</th>
+            <th rowspan="2" data-draft-rkas-column="18" class="draft-rkas-amount">Harga${draftRkasFreezeButton(18, "Harga")}${draftRkasColumnResizer(18, "Harga")}</th>
+            <th rowspan="2" data-draft-rkas-column="19" class="draft-rkas-action">Aksi${draftRkasFreezeButton(19, "Aksi")}${draftRkasColumnResizer(19, "Aksi")}</th>
           </tr>
-          <tr>${DRAFT_RKAS_MONTHS.map((month) => `<th class="draft-rkas-month">${month}</th>`).join("")}</tr>
+          <tr>${DRAFT_RKAS_MONTHS.map((month, monthIndex) => `<th data-draft-rkas-column="${monthIndex + 4}" class="draft-rkas-month">${month}${draftRkasFreezeButton(monthIndex + 4, `Volume ${month}`)}${draftRkasColumnResizer(monthIndex + 4, `Volume ${month}`)}</th>`).join("")}</tr>
         </thead>
         <tbody>
           ${rows || '<tr class="draft-rkas-empty-row"><td colspan="20" class="draft-rkas-empty">Belum ada baris Draft RKAS.</td></tr>'}
@@ -3757,6 +4154,7 @@ function renderDraftRkas() {
         </tr></tfoot>
       </table>
     </div>`;
+  bindDraftRkasColumnResizers(container.querySelector(".draft-rkas-table"));
   updateDraftRkasSaveButton();
   applyDraftRkasSearch();
   updateDraftRkasTotals();

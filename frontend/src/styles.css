@@ -2604,6 +2604,10 @@ tbody tr:hover td {
   color: #166534;
 }
 
+.draft-rkas-bosp-derived-rule {
+  color: #355d8c;
+}
+
 .draft-rkas-bosp-status.is-warning,
 .draft-rkas-bosp-status.is-unknown,
 .draft-rkas-bosp-warning {
@@ -2646,7 +2650,7 @@ tbody tr:hover td {
 
 .draft-rkas-table {
   width: 100%;
-  min-width: 2240px;
+  min-width: 100%;
   border-collapse: collapse;
   border-spacing: 0;
   table-layout: fixed;
@@ -2682,7 +2686,7 @@ tbody tr:hover td {
   position: sticky;
   top: 0;
   z-index: 4;
-  height: 32px;
+  height: 64px;
   background: #e2efda;
   color: #385723;
   text-align: left;
@@ -2693,13 +2697,85 @@ tbody tr:hover td {
   white-space: normal;
 }
 
+.draft-rkas-table th {
+  position: relative;
+}
+
+.draft-rkas-table .draft-rkas-freeze-column {
+  display: block;
+  min-height: 20px;
+  margin: 3px 6px 0 0;
+  padding: 1px 4px;
+  border: 1px solid #b7c8aa;
+  border-radius: 3px;
+  background: #f6faf3;
+  color: #385723;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.draft-rkas-table .draft-rkas-freeze-column:hover,
+.draft-rkas-table .draft-rkas-freeze-column:focus-visible {
+  border-color: #217346;
+  background: #edf4e8;
+}
+
+.draft-rkas-table .draft-rkas-freeze-column.is-active {
+  border-color: #217346;
+  background: #217346;
+  color: #fff;
+}
+
+.draft-rkas-table .draft-rkas-freeze-column:active {
+  background: #195c38;
+  color: #fff;
+}
+
+.draft-rkas-table .draft-rkas-column-resizer {
+  position: absolute;
+  z-index: 8;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  touch-action: none;
+  cursor: col-resize;
+}
+
+.draft-rkas-table .draft-rkas-column-resizer::after {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  content: "";
+}
+
+.draft-rkas-table .draft-rkas-column-resizer:hover::after,
+.draft-rkas-table .draft-rkas-column-resizer:focus-visible::after {
+  background: #217346;
+}
+
+.draft-rkas-table th.is-frozen-edge,
+.draft-rkas-table td.is-frozen-edge {
+  box-shadow: 2px 0 4px rgba(15, 23, 42, 0.16);
+}
+
+body.is-resizing-draft-rkas-column {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .draft-rkas-table thead tr:first-child .draft-rkas-month-group {
   text-align: center;
 }
 
 .draft-rkas-table thead tr:nth-child(2) th {
   position: sticky;
-  top: 32px;
+  top: 64px;
   z-index: 5;
   background: #edf4e8;
   color: #385723;

@@ -10744,8 +10744,8 @@ function initApp() {
     }
 </style>
 
-<div id="tab-bku" class="tab-content" style="padding: 20px; background-color: #f8f9fa;">
-    <div class="card" style="max-width: 850px; margin: 0 auto; background: #ffffff; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); border: none; overflow: hidden;">
+<div id="tab-bku" class="tab-content tab-bku-upload">
+    <div class="card bku-upload-card">
         <div class="upload-zone" style="padding: 24px;">
             
             <div style="display:flex; gap:24px; align-items:stretch; justify-content:center; flex-wrap:wrap;">

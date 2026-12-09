@@ -54,7 +54,10 @@ from starlette.middleware.cors import CORSMiddleware
 
 # 3. Local Application Imports
 from database import BASE_DIR, DB_PATH, AsyncSessionLocal, Base, engine, get_db
-from budget_scope_migration import migrate_duplicate_budget_scopes
+from budget_scope_migration import (
+    find_duplicate_budget_scope_migrations,
+    migrate_duplicate_budget_scopes,
+)
 from models import (
     DraftRkasItem, IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan,
     MasterKegiatanArkas, MasterRekeningBelanja, Pengaturan, RekapPajak, RkasAnggaran,
@@ -4158,6 +4161,27 @@ async def sync_rkas_data(
             ])
             item_count += len(unique_items)
 
+        await db.flush()
+        saved_contexts = (await db.execute(select(RkasAnggaran))).scalars().all()
+        restart_migrations = find_duplicate_budget_scope_migrations(
+            [
+                {
+                    "id": context.id,
+                    "fiscal_year": context.fiscal_year,
+                    "source_fund_id": context.source_fund_id,
+                    "source_fund_name": context.source_fund_name,
+                    "budget_id": context.budget_id,
+                    "revision": context.revision,
+                    "pagu": context.pagu,
+                    "synced_at": (
+                        context.synced_at.isoformat()
+                        if context.synced_at
+                        else ""
+                    ),
+                }
+                for context in saved_contexts
+            ]
+        )
         await db.commit()
         return {
             "status": "success",
@@ -4165,6 +4189,14 @@ async def sync_rkas_data(
             "created_count": created_count,
             "updated_count": updated_count,
             "item_count": item_count,
+            "restart_required": bool(restart_migrations),
+            "restart_scopes": [
+                {
+                    "fiscal_year": item["fiscal_year"],
+                    "source_fund_name": item["source_fund_name"],
+                }
+                for item in restart_migrations
+            ],
         }
     except Exception as e:
         await db.rollback()

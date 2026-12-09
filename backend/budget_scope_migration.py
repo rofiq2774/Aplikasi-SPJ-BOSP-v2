@@ -20,38 +20,33 @@ def _normalized_name(value):
     return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
 
 
-def _find_migrations(connection):
-    migrations = []
-    groups = connection.execute(
-        """
-        SELECT fiscal_year, source_fund_id, COUNT(*) AS context_count
-        FROM rkas_anggaran
-        GROUP BY fiscal_year, source_fund_id
-        HAVING COUNT(*) > 1
-        """
-    ).fetchall()
+def find_duplicate_budget_scope_migrations(contexts):
+    grouped = {}
+    for context in contexts:
+        key = (context["fiscal_year"], context["source_fund_id"])
+        grouped.setdefault(key, []).append(context)
 
-    for group in groups:
-        contexts = connection.execute(
-            """
-            SELECT id, fiscal_year, source_fund_id, source_fund_name,
-                   budget_id, revision, pagu
-            FROM rkas_anggaran
-            WHERE fiscal_year = ? AND source_fund_id = ?
-            ORDER BY revision, synced_at, id
-            """,
-            (group["fiscal_year"], group["source_fund_id"]),
-        ).fetchall()
-        if len(contexts) != 2:
+    migrations = []
+    for (fiscal_year, source_fund_id), group in grouped.items():
+        if len(group) < 2:
+            continue
+        if len(group) != 2:
             logger.warning(
                 "Migrasi ID anggaran dilewati: tahun=%s sumber=%s memiliki %s konteks.",
-                group["fiscal_year"],
-                group["source_fund_id"],
-                len(contexts),
+                fiscal_year,
+                source_fund_id,
+                len(group),
             )
             continue
 
-        old_context, new_context = contexts
+        old_context, new_context = sorted(
+            group,
+            key=lambda context: (
+                int(context["revision"] or 0),
+                str(context["synced_at"] or ""),
+                int(context["id"] or 0),
+            ),
+        )
         same_fund_name = (
             _normalized_name(old_context["source_fund_name"])
             and _normalized_name(old_context["source_fund_name"])
@@ -75,8 +70,8 @@ def _find_migrations(connection):
             logger.warning(
                 "Migrasi ID anggaran dilewati karena konteks tidak cukup cocok: "
                 "tahun=%s sumber=%s budget_id=%s/%s revisi=%s/%s pagu=%s/%s.",
-                group["fiscal_year"],
-                group["source_fund_id"],
+                fiscal_year,
+                source_fund_id,
                 old_context["budget_id"],
                 new_context["budget_id"],
                 old_context["revision"],
@@ -88,8 +83,8 @@ def _find_migrations(connection):
 
         migrations.append(
             {
-                "fiscal_year": old_context["fiscal_year"],
-                "source_fund_id": old_context["source_fund_id"],
+                "fiscal_year": fiscal_year,
+                "source_fund_id": source_fund_id,
                 "source_fund_name": old_context["source_fund_name"],
                 "old_budget_id": old_context["budget_id"],
                 "new_budget_id": new_context["budget_id"],
@@ -100,6 +95,17 @@ def _find_migrations(connection):
             }
         )
     return migrations
+
+
+def _find_migrations(connection):
+    contexts = connection.execute(
+        """
+        SELECT id, fiscal_year, source_fund_id, source_fund_name,
+               budget_id, revision, pagu, synced_at
+        FROM rkas_anggaran
+        """
+    ).fetchall()
+    return find_duplicate_budget_scope_migrations(contexts)
 
 
 def _create_backup(db_path):

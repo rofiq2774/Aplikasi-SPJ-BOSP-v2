@@ -1184,6 +1184,24 @@ async function syncRkasData() {
       "Berhasil!",
       `${saved.context_count} anggaran dan ${saved.item_count} rincian RKAS tersimpan di database aplikasi.`,
     );
+    if (saved.restart_required) {
+      const scopes = (saved.restart_scopes || [])
+        .map(
+          (scope) =>
+            `${scope.fiscal_year} - ${scope.source_fund_name || "Sumber dana"}`,
+        )
+        .join(", ");
+      await UI.alert(
+        `Ditemukan ID anggaran ganda${scopes ? ` pada ${scopes}` : ""}. ` +
+          "Data sinkronisasi sudah tersimpan. Simpan pekerjaan lain, lalu tutup dan buka kembali aplikasi. " +
+          "Data akan dirapikan otomatis saat aplikasi dimulai.",
+        {
+          title: "Mulai ulang aplikasi diperlukan",
+          tone: "warning",
+          okText: "Saya Mengerti",
+        },
+      );
+    }
   } catch (error) {
     showToast("Error!", error.message || "Gagal menyinkronkan data RKAS.");
     await loadRkasContexts();

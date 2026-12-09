@@ -2645,6 +2645,7 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
     synced = spj_client.post("/api/rkas/sync", json=payload)
     assert synced.status_code == 200
     assert synced.json()["item_count"] == 2
+    assert synced.json()["restart_required"] is False
     contexts = spj_client.get("/api/rkas")
     assert contexts.status_code == 200
     assert contexts.json()["data"] == [
@@ -2678,6 +2679,40 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
     updated_details = spj_client.get("/api/rkas/items", params=params)
     assert len(updated_details.json()["data"]) == 1
     assert updated_details.json()["data"][0]["month"] == 2
+
+
+def test_rkas_sync_notifies_when_duplicate_budget_ids_can_be_migrated(spj_client):
+    response = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOS Reguler",
+                    "budget_id": "budget-old",
+                    "revision": 102,
+                    "pagu": 164160000,
+                    "items": [],
+                },
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOS Reguler",
+                    "budget_id": "budget-new",
+                    "revision": 103,
+                    "pagu": 164160000,
+                    "items": [],
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is True
+    assert response.json()["restart_scopes"] == [
+        {"fiscal_year": 2026, "source_fund_name": "BOS Reguler"}
+    ]
 
 
 def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):

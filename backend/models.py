@@ -255,13 +255,6 @@ class DraftRkasItem(Base):
     """Draft belanja yang mengacu pada item referensi ARKAS."""
 
     __tablename__ = "draft_rkas_item"
-    __table_args__ = (
-        UniqueConstraint(
-            "rkas_anggaran_id",
-            "master_barang_arkas_id",
-            name="uq_draft_rkas_item_scope_reference",
-        ),
-    )
 
     id = Column(Integer, primary_key=True, index=True)
     rkas_anggaran_id = Column(
@@ -270,7 +263,10 @@ class DraftRkasItem(Base):
     master_barang_arkas_id = Column(
         Integer, ForeignKey("master_barang_arkas.id", ondelete="RESTRICT"), nullable=False
     )
+    activity_code = Column(String, nullable=False, default="")
     activity_name = Column(String, nullable=False, default="")
+    nama_barang_custom = Column(Text, nullable=False, default="")
+    unit = Column(String, nullable=False, default="")
     explanation = Column(Text, nullable=False, default="")
     monthly_volumes = Column(JSON, nullable=False, default=list)
     unit_price = Column(Float, nullable=True)

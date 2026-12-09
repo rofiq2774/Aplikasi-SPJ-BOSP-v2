@@ -55,6 +55,7 @@ def spj_client(tmp_path, monkeypatch):
     main.app.dependency_overrides[main.get_db] = _get_db_override
     # jangan jalankan startup penuh (alembic/create_all pada DB produksi)
     monkeypatch.setattr(main, "run_migrations", lambda force=False: None)
+    monkeypatch.setattr(main, "migrate_duplicate_budget_scopes", lambda path: [])
 
     from database import Base
     from models import (
@@ -513,6 +514,84 @@ def test_arkas_tax_sync_backfills_missing_ntpn_in_keep_mode(spj_client):
     )
     assert row["ntpn"] == "NTPN-ARKAS-001"
     assert row["nominal_wajib_disetor"] == 0
+
+
+def test_rekap_pajak_filter_combines_budgets_without_deleting_rows(spj_client):
+    from models import RekapPajak
+    from sqlalchemy import select
+
+    async def add_tax_rows():
+        async with spj_client.test_session_maker() as session:
+            session.add_all(
+                [
+                    RekapPajak(
+                        tanggal="2026-03-12",
+                        no_bukti="BPU-ALIAS-1",
+                        jenis_pajak="PPh 21",
+                        nominal_pajak=1000,
+                        fiscal_year=2026,
+                        source_fund_id="1",
+                        source_fund_name="BOS Reguler",
+                        budget_id="budget-old",
+                    ),
+                    RekapPajak(
+                        tanggal="2026-03-12",
+                        no_bukti="BPU-ALIAS-2",
+                        jenis_pajak="PPh 21",
+                        nominal_pajak=2000,
+                        fiscal_year=2026,
+                        source_fund_id="1",
+                        source_fund_name="BOS Reguler",
+                        budget_id="budget-new",
+                    ),
+                    RekapPajak(
+                        tanggal="2026-03-12",
+                        no_bukti="BPU-OTHER-YEAR",
+                        jenis_pajak="PPh 21",
+                        nominal_pajak=3000,
+                        fiscal_year=2025,
+                        source_fund_id="new-id",
+                        source_fund_name="BOS Reguler",
+                    ),
+                    RekapPajak(
+                        tanggal="2026-03-12",
+                        no_bukti="BPU-OTHER-FUND",
+                        jenis_pajak="PPh 21",
+                        nominal_pajak=4000,
+                        fiscal_year=2026,
+                        source_fund_id="1005",
+                        source_fund_name="BOS Reguler",
+                    ),
+                ]
+            )
+            await session.commit()
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(add_tax_rows())
+    finally:
+        loop.close()
+
+    response = spj_client.get(
+        "/api/rekap-pajak",
+        params={"fiscal_year": "2026", "source_fund_id": "1"},
+    )
+    assert response.status_code == 200, response.text
+    assert {row["no_bukti"] for row in response.json()["data"]} == {
+        "BPU-ALIAS-1",
+        "BPU-ALIAS-2",
+    }
+
+    async def count_saved_rows():
+        async with spj_client.test_session_maker() as session:
+            result = await session.execute(select(RekapPajak))
+            return len(result.scalars().all())
+
+    count_loop = asyncio.new_event_loop()
+    try:
+        assert count_loop.run_until_complete(count_saved_rows()) == 4
+    finally:
+        count_loop.close()
 
 
 def test_spj_data_returns_json_and_valid_payload(spj_client):
@@ -2728,6 +2807,22 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
     )
     assert below_range.status_code == 400
 
+    invalid_unit = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "unit": "satuan-tidak-terdaftar",
+                    "monthly_volumes": [1] + [0] * 11,
+                    "unit_price": 75,
+                }
+            ],
+        },
+    )
+    assert invalid_unit.status_code == 400
+
     saved = spj_client.put(
         "/api/rkas/draft/items",
         json={
@@ -2735,7 +2830,10 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
             "items": [
                 {
                     "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "activity_code": "02.02.01.",
                     "activity_name": "Kegiatan Pelatihan",
+                    "nama_barang_custom": "Nama Barang Sesuai SIPD",
+                    "unit": "paket",
                     "explanation": "Belanja untuk kegiatan pelatihan.",
                     "monthly_volumes": [2] + [0] * 11,
                     "unit_price": 75,
@@ -2769,12 +2867,69 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
     rows = loaded.json()["data"]
     assert rows[0]["monthly_volumes"] == [2] + [0] * 11
     assert rows[0]["unit_price"] == 75
+    assert rows[0]["activity_code"] == "02.02.01."
     assert rows[0]["activity_name"] == "Kegiatan Pelatihan"
+    assert rows[0]["nama_barang"] == "Barang Berbatas"
+    assert rows[0]["nama_barang_custom"] == "Nama Barang Sesuai SIPD"
+    assert rows[0]["kode_rekening"] == "5.1.02.01"
+    assert rows[0]["id_barang"] == "item-bounded"
+    assert rows[0]["satuan"] == "paket"
     assert rows[0]["explanation"] == "Belanja untuk kegiatan pelatihan."
     assert rows[1]["unit_price"] == 1000
     assert rows[2]["unit_price"] is None
     assert rows[3]["nama_barang"] == "Barang Beda Konteks"
+    assert rows[3]["id_barang"] == "item-other-scope"
     assert rows[3]["monthly_volumes"] == [0, 0, 4] + [0] * 9
+
+    repeated_reference_item = {
+        "master_barang_arkas_id": reference_ids["item-bounded"],
+        "activity_name": "Kegiatan Berbeda",
+        "explanation": "Rincian sama",
+        "monthly_volumes": [1] + [0] * 11,
+        "unit_price": 75,
+    }
+    distinct_rows = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {**repeated_reference_item, "activity_name": "Kegiatan A"},
+                {**repeated_reference_item, "activity_name": "Kegiatan B"},
+            ],
+        },
+    )
+    assert distinct_rows.status_code == 200, distinct_rows.text
+    assert distinct_rows.json()["item_count"] == 2
+
+    different_units = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    **repeated_reference_item,
+                    "activity_name": "Kegiatan sama",
+                    "unit": "buah",
+                },
+                {
+                    **repeated_reference_item,
+                    "activity_name": "Kegiatan sama",
+                    "unit": "paket",
+                },
+            ],
+        },
+    )
+    assert different_units.status_code == 200, different_units.text
+
+    identical_rows = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [repeated_reference_item, repeated_reference_item],
+        },
+    )
+    assert identical_rows.status_code == 400
+    assert "baris dengan nama kegiatan" in identical_rows.json()["detail"]
 
 
 def test_rkas_revision_label_decodes_arkas_revision_counter(spj_client):
@@ -2784,6 +2939,207 @@ def test_rkas_revision_label_decodes_arkas_revision_counter(spj_client):
     assert format_rkas_revision(100) == "Perubahan ke-1"
     assert format_rkas_revision(500) == "Perubahan ke-5"
     assert format_rkas_revision(103) == "Perubahan ke-1 / Pergeseran ke-3"
+
+
+def test_draft_rkas_migration_allows_duplicate_reference_ids(tmp_path):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect
+
+    migration_path = (
+        BACKEND_DIR
+        / "alembic"
+        / "versions"
+        / "c8d42f6a91e3_allow_draft_rkas_duplicate_references.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "draft_rkas_duplicate_migration",
+        migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'draft-rkas-migration.db'}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE draft_rkas_item (
+                id INTEGER PRIMARY KEY,
+                rkas_anggaran_id INTEGER NOT NULL,
+                master_barang_arkas_id INTEGER NOT NULL,
+                CONSTRAINT uq_draft_rkas_item_scope_reference
+                    UNIQUE (rkas_anggaran_id, master_barang_arkas_id)
+            )
+            """
+        )
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+
+        assert not any(
+            constraint["name"] == "uq_draft_rkas_item_scope_reference"
+            for constraint in inspect(connection).get_unique_constraints(
+                "draft_rkas_item"
+            )
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (rkas_anggaran_id, master_barang_arkas_id) VALUES (1, 10)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (rkas_anggaran_id, master_barang_arkas_id) VALUES (1, 10)"
+        )
+    engine.dispose()
+
+
+def test_draft_rkas_activity_code_migration_adds_blank_code_to_existing_rows(
+    tmp_path,
+):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect
+
+    migration_path = (
+        BACKEND_DIR
+        / "alembic"
+        / "versions"
+        / "d1e2f3a4b5c6_add_draft_rkas_activity_code.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "draft_rkas_activity_code_migration",
+        migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'draft-rkas-activity-code-migration.db'}"
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE draft_rkas_item (
+                id INTEGER PRIMARY KEY,
+                activity_name VARCHAR NOT NULL
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (id, activity_name) VALUES (1, 'Kegiatan lama')"
+        )
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+
+        assert "activity_code" in {
+            column["name"]
+            for column in inspect(connection).get_columns("draft_rkas_item")
+        }
+        assert connection.exec_driver_sql(
+            "SELECT activity_code FROM draft_rkas_item WHERE id = 1"
+        ).scalar_one() == ""
+    engine.dispose()
+
+
+def test_draft_rkas_unit_migration_adds_blank_unit_to_existing_rows(tmp_path):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect
+
+    migration_path = (
+        BACKEND_DIR
+        / "alembic"
+        / "versions"
+        / "a4b7c8d9e0f1_add_draft_rkas_unit.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "draft_rkas_unit_migration",
+        migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'draft-rkas-unit-migration.db'}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE draft_rkas_item (
+                id INTEGER PRIMARY KEY,
+                activity_name VARCHAR NOT NULL
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (id, activity_name) VALUES (1, 'Kegiatan lama')"
+        )
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+
+        assert "unit" in {
+            column["name"]
+            for column in inspect(connection).get_columns("draft_rkas_item")
+        }
+        assert connection.exec_driver_sql(
+            "SELECT unit FROM draft_rkas_item WHERE id = 1"
+        ).scalar_one() == ""
+    engine.dispose()
+
+
+def test_draft_rkas_custom_item_name_migration_adds_blank_name_to_existing_rows(
+    tmp_path,
+):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect
+
+    migration_path = (
+        BACKEND_DIR
+        / "alembic"
+        / "versions"
+        / "f2a6b8c0d4e1_add_draft_rkas_custom_item_name.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "draft_rkas_custom_item_name_migration",
+        migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'draft-rkas-custom-item-name-migration.db'}"
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE draft_rkas_item (
+                id INTEGER PRIMARY KEY,
+                activity_name VARCHAR NOT NULL
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (id, activity_name) VALUES (1, 'Kegiatan lama')"
+        )
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+
+        assert "nama_barang_custom" in {
+            column["name"]
+            for column in inspect(connection).get_columns("draft_rkas_item")
+        }
+        assert connection.exec_driver_sql(
+            "SELECT nama_barang_custom FROM draft_rkas_item WHERE id = 1"
+        ).scalar_one() == ""
+    engine.dispose()
 
 
 def test_rkas_monthly_uniqueness_migration_allows_duplicate_source_rows(tmp_path):

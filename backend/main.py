@@ -53,7 +53,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.cors import CORSMiddleware
 
 # 3. Local Application Imports
-from database import BASE_DIR, AsyncSessionLocal, Base, engine, get_db
+from database import BASE_DIR, DB_PATH, AsyncSessionLocal, Base, engine, get_db
+from budget_scope_migration import migrate_duplicate_budget_scopes
 from models import (
     DraftRkasItem, IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan,
     MasterKegiatanArkas, MasterRekeningBelanja, Pengaturan, RekapPajak, RkasAnggaran,
@@ -206,6 +207,13 @@ async def lifespan(app):
             )
     except Exception as e:
         logger.exception("Penyelarasan kolom skema gagal: %s", e)
+    try:
+        migrate_duplicate_budget_scopes(DB_PATH)
+    except Exception:
+        logger.exception(
+            "Migrasi ID anggaran gagal; backend tidak akan melayani request."
+        )
+        raise
     if _schema_sync_ok:
         logger.info("Database siap")
     else:
@@ -462,7 +470,10 @@ class RkasSyncRequest(BaseModel):
 
 class DraftRkasItemRequest(BaseModel):
     master_barang_arkas_id: int
+    activity_code: str = ""
     activity_name: str = ""
+    nama_barang_custom: str = ""
+    unit: str = ""
     explanation: str = ""
     monthly_volumes: List[float]
     unit_price: Optional[float] = None
@@ -4285,11 +4296,14 @@ async def get_draft_rkas_items(
         "data": [
             {
                 "master_barang_arkas_id": draft.master_barang_arkas_id,
+                "id_barang": reference.id_barang,
                 "kode_rekening": reference.kode_rekening,
                 "nama_barang": reference.nama_barang,
-                "satuan": reference.satuan,
+                "nama_barang_custom": draft.nama_barang_custom,
+                "satuan": draft.unit.strip() or reference.satuan,
                 "harga_terendah": reference.harga_terendah,
                 "harga_tertinggi": reference.harga_tertinggi,
+                "activity_code": draft.activity_code,
                 "activity_name": draft.activity_name,
                 "explanation": draft.explanation,
                 "monthly_volumes": draft.monthly_volumes,
@@ -4325,11 +4339,6 @@ async def save_draft_rkas_items(
         )
 
     reference_ids = [item.master_barang_arkas_id for item in request.items]
-    if len(set(reference_ids)) != len(reference_ids):
-        raise HTTPException(
-            status_code=400,
-            detail="Barang yang sama tidak dapat ditambahkan lebih dari sekali.",
-        )
     for item in request.items:
         if len(item.monthly_volumes) != 12 or any(
             not math.isfinite(volume) or volume < 0
@@ -4357,14 +4366,60 @@ async def save_draft_rkas_items(
         references = {
             item.id: item for item in references_result.scalars().all()
         }
-    if len(references) != len(reference_ids):
+    if len(references) != len(set(reference_ids)):
         raise HTTPException(
             status_code=400,
             detail="Referensi barang Draft RKAS tidak ditemukan.",
         )
 
+    requested_units = {
+        item.unit.strip()
+        for item in request.items
+        if item.unit.strip()
+        and item.unit.strip()
+        != str(references[item.master_barang_arkas_id].satuan or "").strip()
+    }
+    if requested_units:
+        available_units_result = await db.execute(
+            select(MasterBarangArkas.satuan).where(
+                MasterBarangArkas.satuan.in_(requested_units)
+            )
+        )
+        available_units = {
+            str(unit).strip()
+            for unit in available_units_result.scalars().all()
+            if str(unit or "").strip()
+        }
+        if not requested_units.issubset(available_units):
+            raise HTTPException(
+                status_code=400,
+                detail="Satuan harus dipilih dari satuan referensi barang yang tersedia.",
+            )
+
+    duplicate_keys = set()
     for draft_item in request.items:
         reference = references[draft_item.master_barang_arkas_id]
+        unit = draft_item.unit.strip() or str(reference.satuan or "").strip()
+        duplicate_key = (
+            draft_item.activity_name.strip().lower(),
+            draft_item.explanation.strip().lower(),
+            (
+                draft_item.nama_barang_custom.strip()
+                or str(reference.nama_barang or "").strip()
+            ).lower(),
+            unit.lower(),
+            draft_item.unit_price,
+        )
+        if duplicate_key in duplicate_keys:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Draft RKAS tidak boleh memiliki baris dengan nama kegiatan, "
+                    "penjelasan, nama barang, satuan, dan harga satuan yang sama."
+                ),
+            )
+        duplicate_keys.add(duplicate_key)
+
         lowest = float(reference.harga_terendah or 0)
         highest = float(reference.harga_tertinggi or 0)
         price = draft_item.unit_price
@@ -4401,7 +4456,11 @@ async def save_draft_rkas_items(
                 DraftRkasItem(
                     rkas_anggaran_id=context.id,
                     master_barang_arkas_id=item.master_barang_arkas_id,
+                    activity_code=item.activity_code.strip(),
                     activity_name=item.activity_name.strip(),
+                    nama_barang_custom=item.nama_barang_custom.strip(),
+                    unit=item.unit.strip()
+                    or str(references[item.master_barang_arkas_id].satuan or "").strip(),
                     explanation=item.explanation.strip(),
                     monthly_volumes=item.monthly_volumes,
                     unit_price=item.unit_price,

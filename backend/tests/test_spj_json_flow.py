@@ -1319,15 +1319,21 @@ try:                                            # paksa pakai loader Python murn
     import _zoneinfo as _czi; _czi.ZoneInfo = None
 except Exception:
     pass
+import zoneinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+_direct_zoneinfo = zoneinfo.ZoneInfo
+def _forced_missing(key):
+    raise ZoneInfoNotFoundError(key)
+zoneinfo.ZoneInfo = _forced_missing
 try:
-    ZoneInfo("Asia/Jakarta")
+    zoneinfo.ZoneInfo("Asia/Jakarta")
     print("direct=FOUND")
 except ZoneInfoNotFoundError:
     print("direct=NOTFOUND")
 if os.environ.get("SIM_FROZEN") == "1":
     sys.frozen = True
     sys._MEIPASS = os.environ["MEIPASS"]
+    zoneinfo.ZoneInfo = _direct_zoneinfo
     def _find_from_meipass(key):
         p = os.path.join(os.environ["MEIPASS"], "tzdata", "zoneinfo", *key.split("/"))
         return p if os.path.isfile(p) else None

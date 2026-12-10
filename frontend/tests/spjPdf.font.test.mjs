@@ -18,6 +18,7 @@ import esbuild from "esbuild";
 import { getJenisBelanjaConfig, getFotoJenisLabel } from "../src/spjConfig.js";
 
 const require = createRequire(import.meta.url);
+let pdfModuleLoadId = 0;
 
 // --- Muat pdfmake build BROWSER secara terpisah (instance bersih per muat) ---
 // instance ini TIDAK punya process.version -> jalur "outside of Node" aktif,
@@ -59,7 +60,11 @@ async function loadSpjPdfWith(pdfMakeInstance) {
     define: { "process.env.NODE_ENV": '"development"' },
   });
   const code = out.outputFiles[0].text;
-  const blobUrl = "data:text/javascript;base64," + Buffer.from(code).toString("base64");
+  pdfModuleLoadId += 1;
+  const blobUrl =
+    "data:text/javascript;base64," +
+    Buffer.from(code).toString("base64") +
+    `#load-${pdfModuleLoadId}`;
   return import(blobUrl);
 }
 
@@ -70,9 +75,15 @@ const FONT_FIXTURE = JSON.parse(
 function minimalPayload() {
   return {
     schema_version: 1,
-    document: { kwitansi_tanpa_kop: true },
+    document: {
+      order: ["kwitansi"],
+      paper: { width_mm: 215, height_mm: 330 },
+      kwitansi_tanpa_kop: true,
+    },
+    sections: { kwitansi: { status: "included" } },
     kwitansi: {
       include: true,
+      nomor_kwitansi: "001/SPJ/XI/2026",
       no_bukti: "001/SPJ/XI/2026",
       tanggal: "2026-11-01",
       uraian: "Belanja alat tulis kantor",
@@ -81,8 +92,18 @@ function minimalPayload() {
       bendahara: "Bendahara",
       kop: null, // backend tidak boleh mengirim kop kwitansi
     },
+    identitas: {
+      nama_pemda: "Pemerintah Kabupaten Jember",
+      nama_sekolah: "SDN Contoh",
+      nama_kepala_sekolah: "Nama Kepala Sekolah",
+      nama_bendahara: "Nama Bendahara",
+      tempat_surat: "Jember",
+    },
     bast: { include: false },
     rab: { include: false },
+    lampiran_foto: {},
+    jenis_belanja: "umum",
+    data_lampiran: {},
   };
 }
 
@@ -144,13 +165,11 @@ test("regresi: pdfMake.vfs = {...} saja menghasilkan error path lokal (bukti aka
   pm.vfs = { ...FONT_FIXTURE };
   let msg = "";
   try {
-    const doc = await pm.createPdf({
+    const doc = pm.createPdf({
       content: [{ text: "uji", font: "Arial" }],
       defaultStyle: { font: "Arial" },
-    }).getBufferPromise?.() ?? pm.createPdf({ content: [] });
-    if (doc?.getBufferPromise) {
-      await doc.getBufferPromise();
-    }
+    });
+    await doc.getBuffer();
   } catch (e) {
     msg = String(e && e.message ? e.message : e);
   }

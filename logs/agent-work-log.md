@@ -167,3 +167,15 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `logs/agent-work-log.md` — mencatat pekerjaan dan hasil validasi.
 - **Validasi:** `node --check frontend\src\app.js`, `git diff --check`, dan `npm run build` berhasil. Build Vite selesai 7.52 detik; hanya terdapat warning chunk PDF lebih besar dari 500 kB.
 - **Status:** BERHASIL (build frontend).
+## 2026-12-10 11:38:32+07:00
+
+- **Jenis pekerjaan:** analisis bug dan perbaikan regresi.
+- **File yang diubah:**
+  - `backend/tests/test_spj_json_flow.py`: memperkuat simulasi zona waktu tanpa TZDB agar menguji sumber TZ secara deterministik pada Windows dan frozen build.
+  - `frontend/src/spjConfig.js:235`: memperbaiki label biaya registrasi menjadi `Biaya Registrasi` agar konsisten dengan konfigurasi dan test.
+  - `frontend/tests/spjPdf.font.test.mjs`: memperbaiki fixture payload minimal agar memenuhi kontrak validasi; mengisolasi instance pdfmake antar-tes; serta memperbaiki cara menunggu render pdfmake pada tes regresi VFS.
+- **Status:** BERHASIL.
+- **Validasi:**
+  - Backend: `python -m pytest -q` -> 67 test lulus, 1 warning dependensi PyPDF2.
+  - Frontend: tes konfigurasi, VFS/font, dan penanganan font hilang -> 10 test lulus.
+  - Temuan yang masih bersifat pengujian: suite PDF penuh memiliki 4 kegagalan pada fixture/font sintetis dan asumsi layout lama; tidak ada kegagalan implementasi font nyata yang teridentifikasi setelah jalur font target lulus.

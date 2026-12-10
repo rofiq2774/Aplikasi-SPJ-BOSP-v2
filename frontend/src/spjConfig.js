@@ -233,7 +233,7 @@ export const JENIS_BELANJA_SPJ = {
     dokumen: [],
   },
   biaya_registrasi: {
-    label: "Registrasi / Pendaftaran",
+    label: "Biaya Registrasi",
     bast: false,
     rab: false,
     foto: ["kegiatan"],

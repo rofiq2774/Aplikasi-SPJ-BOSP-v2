@@ -622,6 +622,17 @@ function renderPengaturanForm() {
 
 // Load referensi kegiatan
 async function loadMasterKegiatan() {
+  const listContainer = document.getElementById("master-list");
+  const countSpan = document.getElementById("master-count");
+  if (countSpan) countSpan.textContent = "—";
+  if (listContainer) {
+    listContainer.innerHTML = renderDataListState(
+      "loading",
+      "Memuat referensi kegiatan",
+      "Menyiapkan data kegiatan yang tersimpan.",
+    );
+  }
+
   try {
     const filterValue = document.getElementById("master-scope-filter")?.value;
     const filter = scopeFilterParams(filterValue);
@@ -637,23 +648,50 @@ async function loadMasterKegiatan() {
       `${API_BASE}/master-kegiatan${query ? `?${query}` : ""}`,
     );
     const data = await res.json();
-    if (data.data) {
-      masterKegiatan = data.data;
-      renderMasterKegiatan();
+    if (!res.ok) {
+      throw new Error(data.detail || "Gagal memuat referensi kegiatan.");
     }
+    if (!Array.isArray(data.data)) {
+      throw new Error("Respons referensi kegiatan tidak valid.");
+    }
+    masterKegiatan = data.data;
+    renderMasterKegiatan();
   } catch (err) {
+    if (countSpan) countSpan.textContent = "—";
+    if (listContainer) {
+      listContainer.innerHTML = renderDataListState(
+        "error",
+        "Referensi kegiatan gagal dimuat",
+        "Periksa koneksi aplikasi, lalu coba lagi.",
+        "loadMasterKegiatan()",
+      );
+    }
     showToast("Error loading referensi kegiatan:", err);
   }
 }
 
 async function loadMasterBarangArkas() {
+  const listContainer = document.getElementById("barang-list");
+  const countSpan = document.getElementById("barang-count");
+  if (countSpan) countSpan.textContent = "—";
+  if (listContainer) {
+    listContainer.innerHTML = renderDataListState(
+      "loading",
+      "Memuat referensi barang",
+      "Menyiapkan data barang yang tersimpan.",
+    );
+  }
+
   try {
     const response = await apiFetch(`${API_BASE}/master-barang-arkas`);
     const result = await response.json();
     if (!response.ok) {
       throw new Error(result.detail || "Gagal memuat referensi barang.");
     }
-    masterBarangArkas = result.data || [];
+    if (!Array.isArray(result.data)) {
+      throw new Error("Respons referensi barang tidak valid.");
+    }
+    masterBarangArkas = result.data;
     draftRkasSortedBarangCache = null;
     masterBarangArkasLoaded = true;
     const scopeSelect = document.getElementById("barang-scope-filter");
@@ -685,6 +723,15 @@ async function loadMasterBarangArkas() {
     }
     renderMasterBarangArkas(0);
   } catch (error) {
+    if (countSpan) countSpan.textContent = "—";
+    if (listContainer) {
+      listContainer.innerHTML = renderDataListState(
+        "error",
+        "Referensi barang gagal dimuat",
+        "Periksa koneksi aplikasi, lalu coba lagi.",
+        "loadMasterBarangArkas()",
+      );
+    }
     showToast("Error!", error.message || "Gagal memuat referensi barang.");
   }
 }
@@ -2123,7 +2170,7 @@ async function showDraftRkasBospRecap() {
                  <button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="cancelDraftRkasBospEdit()">Batal</button>`
               : `<button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="editDraftRkasBospRules()" ${!draftRkasBospSchoolType || !rulesLoaded ? "disabled" : ""} aria-label="Edit ketentuan rekap BOSP" title="${draftRkasBospSchoolType ? "Edit ketentuan" : "Pilih jenis sekolah untuk mengedit ketentuan"}">${iconSvg("edit", 15)} Edit Ketentuan</button>`
           }
-          <button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button" onclick="closePopup()" aria-label="Tutup rekap">Tutup</button>
+          <button type="button" class="btn btn-secondary btn-sm draft-rkas-bosp-action-button draft-rkas-bosp-close-button" onclick="closePopup()" aria-label="Tutup rekap">Tutup</button>
         </div>
       </header>
       <div class="draft-rkas-bosp-budget">
@@ -6477,6 +6524,19 @@ window.switchTab = function (tab) {
   }
 };
 
+function renderDataListState(state, title, message, retryAction = "") {
+  const role = state === "error" ? "alert" : "status";
+  const retryButton = retryAction
+    ? `<button type="button" class="btn btn-secondary btn-sm" onclick="${retryAction}">Coba lagi</button>`
+    : "";
+  return `
+    <div class="data-list-state data-list-state--${state}" role="${role}">
+      <strong>${escapeSpjFormValue(title)}</strong>
+      <p>${escapeSpjFormValue(message)}</p>
+      ${retryButton}
+    </div>`;
+}
+
 //render referensi kegiatan
 function renderMasterKegiatan(data = null) {
   const container = document.getElementById("master-list");
@@ -6487,8 +6547,16 @@ function renderMasterKegiatan(data = null) {
   countSpan.innerText = list.length;
 
   if (list.length === 0) {
-    container.innerHTML =
-      "<p style='text-align:center; padding:20px;'>Belum ada data referensi kegiatan.</p>";
+    const hasData = masterKegiatan.length > 0;
+    container.innerHTML = renderDataListState(
+      "empty",
+      hasData
+        ? "Tidak ada kegiatan yang cocok"
+        : "Belum ada referensi kegiatan",
+      hasData
+        ? "Ubah kata kunci atau filter tahun dan sumber dana."
+        : "Klik Sinkron ARKAS di atas untuk memuat referensi kegiatan.",
+    );
     return;
   }
 
@@ -6567,8 +6635,14 @@ function renderMasterBarangArkas(page = null) {
 
   if (list.length === 0) {
     masterBarangArkasPage = 0;
-    container.innerHTML =
-      "<p style='text-align:center; padding:20px;'>Belum ada data referensi barang.</p>";
+    const hasData = masterBarangArkas.length > 0;
+    container.innerHTML = renderDataListState(
+      "empty",
+      hasData ? "Tidak ada barang yang cocok" : "Belum ada referensi barang",
+      hasData
+        ? "Ubah kata kunci atau filter tahun dan sumber dana."
+        : "Klik Sinkron ARKAS di atas untuk memuat referensi barang.",
+    );
     return;
   }
 
@@ -9772,26 +9846,26 @@ function renderIdentitasPeriodeList() {
     .map((it) => {
       const isAktif = identitasAktifId != null && it.id === identitasAktifId;
       const badge = isAktif
-        ? `<span class="badge-ref" style="background:#dcfce7;color:#166534;">Tercetak utk tanggal uji</span>`
+        ? `<span class="idn-status idn-status--print">Tercetak utk tanggal uji</span>`
         : "";
       const statusBadge = it.is_active
-        ? `<span class="badge-ref" style="background:#e0f2fe;color:#075985;">Aktif</span>`
-        : `<span class="badge-ref" style="background:#f1f5f9;color:#64748b;">Arsip</span>`;
+        ? `<span class="idn-status idn-status--active">Aktif</span>`
+        : `<span class="idn-status idn-status--archive">Arsip</span>`;
       const periode = `${idnFormatTgl(it.tanggal_awal) || "-"} &ndash; ${it.tanggal_akhir ? idnFormatTgl(it.tanggal_akhir) : "sekarang"}`;
       return `
-        <tr${isAktif ? ' style="background:#f0fdf4;"' : ""}>
-          <td>
-            <strong>${idnEscapeHtml(it.nama_sekolah) || "<em style='color:#94a3b8'>(nama kosong)</em>"}</strong><br>
-            <small style="color:#64748b;">${idnEscapeHtml(it.label) || idnEscapeHtml(it.nama_pemda)}</small>
+        <tr${isAktif ? ' class="idn-row--active"' : ""}>
+          <td class="idn-school-cell">
+            <strong>${idnEscapeHtml(it.nama_sekolah) || "<em>(nama kosong)</em>"}</strong>
+            <small>${idnEscapeHtml(it.label) || idnEscapeHtml(it.nama_pemda)}</small>
           </td>
-          <td>${periode}</td>
-          <td>${idnEscapeHtml(it.nama_kepala_sekolah) || "-"}<br><small style="color:#64748b;">NIP: ${idnEscapeHtml(it.nip_kepala_sekolah) || "-"}</small></td>
-          <td style="text-align:center;">${it.logo_pemda ? iconSvg("check", 15) : '<span style="color:#cbd5e1;">&mdash;</span>'} / ${it.logo_sekolah ? iconSvg("check", 15) : '<span style="color:#cbd5e1;">&mdash;</span>'}</td>
-          <td>${statusBadge} ${badge}</td>
-          <td style="white-space:nowrap;">
-            <button class="btn btn-secondary btn-sm" title="Edit entri ini" onclick="editIdentitasPeriode(${it.id})">${iconSvg("edit", 14)} Edit</button>
-            <button class="btn btn-secondary btn-sm" title="Duplikat sebagai periode baru" onclick="duplicateIdentitasPeriode(${it.id})">${iconSvg("plus", 14)} Duplikat</button>
-            <button class="btn btn-danger btn-sm" title="Hapus entri ini" onclick="deleteIdentitasPeriode(${it.id})">${iconSvg("trash", 14)} Hapus</button>
+          <td class="idn-period-cell">${periode}</td>
+          <td class="idn-head-cell">${idnEscapeHtml(it.nama_kepala_sekolah) || "-"}<small>NIP: ${idnEscapeHtml(it.nip_kepala_sekolah) || "-"}</small></td>
+          <td class="idn-logo-cell">${it.logo_pemda ? iconSvg("check", 15) : '<span>&mdash;</span>'}<span class="idn-logo-divider">/</span>${it.logo_sekolah ? iconSvg("check", 15) : '<span>&mdash;</span>'}</td>
+          <td class="idn-status-cell">${statusBadge}${badge}</td>
+          <td class="idn-actions-cell">
+            <button class="btn btn-secondary btn-sm" title="Edit entri ini" onclick="editIdentitasPeriode(${it.id})">${iconSvg("edit", 14)}<span>Edit</span></button>
+            <button class="btn btn-secondary btn-sm" title="Duplikat sebagai periode baru" onclick="duplicateIdentitasPeriode(${it.id})">${iconSvg("plus", 14)}<span>Duplikat</span></button>
+            <button class="btn btn-danger btn-sm" title="Hapus entri ini" onclick="deleteIdentitasPeriode(${it.id})">${iconSvg("trash", 14)}<span>Hapus</span></button>
           </td>
         </tr>`;
     })
@@ -10479,36 +10553,38 @@ function initApp() {
     });
   });
   const NAV = [
-    { tab: "identitas", label: "Identitas Satuan Pendidikan", icon: "school" },
+    { tab: "identitas", label: "Identitas Satuan Pendidikan", icon: "school", color: "blue" },
     { section: "Transaksi" },
-    { tab: "master", label: "Referensi Kegiatan", icon: "book" },
-    { tab: "master-barang", label: "Referensi Barang", icon: "package" },
-    { tab: "rekening", label: "Rekening Belanja", icon: "briefcase" },
-    { tab: "draft-rkas", label: "Draft RKAS", icon: "fileText" },
-    { tab: "rkas", label: "RKAS", icon: "calendar" },
+    { tab: "master", label: "Referensi Kegiatan", icon: "book", color: "indigo" },
+    { tab: "master-barang", label: "Referensi Barang", icon: "package", color: "amber" },
+    { tab: "rekening", label: "Rekening Belanja", icon: "landmark", color: "green" },
+    { tab: "draft-rkas", label: "Draft RKAS", icon: "fileText", color: "blue" },
+    { tab: "rkas", label: "RKAS", icon: "calendar", color: "teal" },
     {
       tab: "bku",
       label: "Upload BKU",
-      icon: "fileText",
+      icon: "upload",
+      color: "slate",
       disabled: true,
     },
-    { tab: "data-bku", label: "Data BKU", icon: "barChart" },
-    { tab: "kwitansi", label: "Daftar SPJ", icon: "receipt" },
-    { tab: "pajak", label: "Rekap Pajak", icon: "fileText" },
-    { tab: "rekap", label: "Rekap Belanja", icon: "trendingUp" },
+    { tab: "data-bku", label: "Data BKU", icon: "barChart", color: "green" },
+    { tab: "kwitansi", label: "Daftar SPJ", icon: "receipt", color: "amber" },
+    { tab: "pajak", label: "Rekap Pajak", icon: "landmark", color: "red" },
+    { tab: "rekap", label: "Rekap Belanja", icon: "trendingUp", color: "teal" },
     { section: "Sistem" },
-    { tab: "dukung", label: "Dukung Kami", icon: "heart" },
+    { tab: "dukung", label: "Dukung Kami", icon: "heart", color: "rose" },
     {
       tab: "update",
       label: "Pembaruan Aplikasi",
       icon: "refreshCw",
+      color: "slate",
       id: "nav-update-btn",
     },
   ];
   const navHtml = NAV.map((n) =>
     n.section
       ? `<div class="sidebar-section">${n.section}</div>`
-      : `<button class="tab-btn${n.disabled ? " disabled" : ""}" data-tab="${n.tab}" aria-label="${n.label}" title="${n.disabled ? "Fitur sementara dinonaktifkan" : n.label}"${n.id ? ` id="${n.id}"` : ""}${n.disabled ? " disabled" : ""}${n.disabled ? "" : ` onclick="switchTab('${n.tab}')"`}><span class="tab-icon">${iconSvg(n.icon, 17)}</span><span class="tab-label">${n.label}</span><span class="update-dot" hidden></span></button>`,
+      : `<button class="tab-btn${n.disabled ? " disabled" : ""}" data-tab="${n.tab}" data-nav-color="${n.color || "slate"}" aria-label="${n.label}" title="${n.disabled ? "Fitur sementara dinonaktifkan" : n.label}"${n.id ? ` id="${n.id}"` : ""}${n.disabled ? " disabled" : ""}${n.disabled ? "" : ` onclick="switchTab('${n.tab}')"`}><span class="tab-icon">${iconSvg(n.icon, 17)}</span><span class="tab-label">${n.label}</span><span class="update-dot" hidden></span></button>`,
   ).join("");
 
   // #app adalah satu-satunya elemen di <body>; dialah yang menjadi baris
@@ -10609,7 +10685,7 @@ function initApp() {
 
 <div id="tab-data-bku" class="tab-content">
     <div class="card">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap:wrap; gap:12px; margin-bottom: 15px;">
+        <div class="view-heading-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap:wrap; gap:12px; margin-bottom: 15px;">
             <h3>${iconSvg("barChart", 17)} Data BKU</h3>
                 <div class="bku-toolbar">
                     <select id="bku-scope-filter" class="form-control" onchange="loadDataBKU()">
@@ -10796,7 +10872,7 @@ function initApp() {
 
         <div id="tab-kwitansi" class="tab-content">
             <div class="card">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+                <div class="view-heading-row" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                     <h3 style="margin:0">${iconSvg("receipt", 17)} Daftar Draft SPJ</h3>
                     <div id="kwitansi-stats"></div>
                 </div>
@@ -10833,21 +10909,23 @@ function initApp() {
         </div>
 
         <div id="tab-identitas" class="tab-content active">
-            <div class="card" style="margin-bottom:20px;">
+            <div class="card idn-preview-card">
                 <h3 style="margin-top:0">${iconSvg("school", 17)} Identitas Satuan Pendidikan</h3>
-                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                    <label style="font-weight:600; font-size:13px;">Pratinjau tercetak untuk tanggal:</label>
-                    <input type="date" id="idn-tgl-uji" class="form-control" style="max-width:180px;" onchange="loadIdentitasPeriode()">
-                    <button class="btn btn-secondary btn-sm" onclick="document.getElementById('idn-tgl-uji').value=new Date().toISOString().slice(0,10); loadIdentitasPeriode();">${iconSvg("refreshCw", 14)} Hari ini</button>
-                    <span id="idn-aktif-info" style="font-size:13px; color:#334155;"></span>
+                <div class="idn-preview-toolbar">
+                    <label for="idn-tgl-uji">Pratinjau tercetak untuk tanggal:</label>
+                    <input type="date" id="idn-tgl-uji" class="form-control" onchange="loadIdentitasPeriode()">
+                    <button class="btn btn-secondary btn-sm" onclick="document.getElementById('idn-tgl-uji').value=new Date().toISOString().slice(0,10); loadIdentitasPeriode();">${iconSvg("refreshCw", 14)}<span>Hari ini</span></button>
                 </div>
+                <p id="idn-aktif-info" class="idn-preview-info"></p>
             </div>
 
-            <div class="card" style="margin-bottom:20px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <div class="card idn-period-card">
+                <div class="idn-card-header">
                     <h3 style="margin:0">${iconSvg("calendar", 17)} Daftar Periode Identitas (<span id="idn-count">0</span>)</h3>
-                    <button class="btn btn-outline-primary" onclick="changeArkasDatabase()" title="Pilih atau ubah lokasi database ARKAS">Ubah Lokasi Database ARKAS</button>
-                    <button class="btn btn-primary btn-sm" onclick="resetIdentitasForm()">${iconSvg("plus", 14)} Tambah Identitas</button>
+                    <div class="idn-card-actions">
+                        <button class="btn btn-outline-primary" onclick="changeArkasDatabase()" title="Pilih atau ubah lokasi database ARKAS">Ubah Lokasi Database ARKAS</button>
+                        <button class="btn btn-primary btn-sm" onclick="resetIdentitasForm()">${iconSvg("plus", 14)} Tambah Identitas</button>
+                    </div>
                 </div>
                 <div id="idn-list" class="table-container"></div>
             </div>
@@ -10975,8 +11053,8 @@ function initApp() {
 
         <div id="tab-master" class="tab-content">
             <div class="card">
+                <h3 class="data-view-title">${iconSvg("book", 17)} Data Referensi Kegiatan</h3>
                 <div class="scope-filter-toolbar">
-                    <h3 style="margin-top:0">${iconSvg("book", 17)} Data Referensi Kegiatan</h3>
                     <label for="master-scope-filter" style="font-size:12px;">Filter tahun / sumber dana:</label>
                     <select id="master-scope-filter" class="form-control" onchange="loadMasterKegiatan()" style="max-width:320px;">
                         <option value="all">Semua tahun / sumber dana</option>
@@ -10984,7 +11062,7 @@ function initApp() {
                     <button class="btn btn-success" onclick="syncMasterKegiatanArkas()" title="Tambah dan perbarui kode kegiatan dari database ARKAS">Sinkron ARKAS</button>
                     <button class="btn btn-primary" onclick="exportMasterKegiatanExcel()" title="Ekspor referensi kegiatan yang sedang ditampilkan ke Excel">${iconSvg("download", 15)} Ekspor Excel</button>
                 </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <div class="data-section-heading" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                     <h4 style="margin:0">Daftar Referensi Kegiatan Tersimpan (<span id="master-count">0</span>)</h4>
                 </div>
                 <div id="master-list" class="table-container"></div>
@@ -10993,8 +11071,8 @@ function initApp() {
 
         <div id="tab-master-barang" class="tab-content">
             <div class="card">
+                <h3 class="data-view-title">${iconSvg("package", 17)} Data Referensi Barang ARKAS</h3>
                 <div class="scope-filter-toolbar">
-                    <h3 style="margin-top:0">${iconSvg("package", 17)} Data Referensi Barang ARKAS</h3>
                     <label for="barang-scope-filter" style="font-size:12px;">Filter tahun / sumber dana:</label>
                     <select id="barang-scope-filter" class="form-control" onchange="renderMasterBarangArkas(0)" style="max-width:320px;">
                         <option value="all">Semua tahun / sumber dana</option>
@@ -11003,8 +11081,8 @@ function initApp() {
                     <button id="btn-sync-barang-arkas" class="btn btn-success" onclick="syncMasterBarangArkas()" title="Salin referensi barang dari database ARKAS ke database aplikasi">Sinkron ARKAS</button>
                     <button class="btn btn-primary" onclick="exportMasterBarangArkasExcel()" title="Ekspor referensi barang yang sedang ditampilkan ke Excel">${iconSvg("download", 15)} Ekspor Excel</button>
                 </div>
-                <div id="barang-sync-status" role="status" aria-live="polite" style="min-height:20px;margin-bottom:12px;color:#475569;font-size:13px;"></div>
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+                <div id="barang-sync-status" role="status" aria-live="polite" style="margin-bottom:12px;color:#475569;font-size:13px;"></div>
+                <div class="data-section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
                     <h4 style="margin:0">Daftar Referensi Barang Tersimpan (<span id="barang-count">0</span>)</h4>
                 </div>
                 <div id="barang-list" class="table-container"></div>
@@ -11064,7 +11142,7 @@ function initApp() {
 
 <div id="tab-pajak" class="tab-content">
     <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+        <div class="view-heading-row" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
             <h3 style="margin:0">${iconSvg("fileText", 17)} Rekap Pajak</h3>
             <div id="pajak-stats" style="font-size:13px;font-weight:600;color:#475569;"></div>
         </div>
@@ -11105,7 +11183,7 @@ function initApp() {
 
 <div id="tab-rkas" class="tab-content">
     <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+        <div class="view-heading-row" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
             <div>
                 <h3 style="margin:0;">${iconSvg("book", 17)} Data RKAS</h3>
                 <small style="color:#64748b;">Sinkronkan dari ARKAS untuk menyimpan anggaran dan rincian ke database aplikasi.</small>
@@ -11120,7 +11198,7 @@ function initApp() {
 </div>
 
 <div id="tab-rekap" class="tab-content">
-    <div class="card" style="margin-top:20px;">
+    <div class="card">
         <h3 style="margin-top:0">${iconSvg("trendingUp", 17)} Rekap Belanja</h3>
         
         <div class="scope-filter-toolbar" style="margin-top:12px;">
@@ -11140,7 +11218,7 @@ function initApp() {
             <button class="btn" onclick="generateRekapTransaksi(true)">${iconSvg("chevronDown", 15)} Detail</button>
         </div>
 
-        <div style="margin-top:15px; padding:15px; border:1px dashed #ccc; background:#f9f9f9; border-radius:8px; display:flex; gap:10px; align-items:center;">
+        <div class="template-export-help">
             <div style="flex:1;">
                 <strong>Butuh file rekap dalam bentuk excel?</strong><br>
                 <small style="color:#666;">Copas "Kode Template" di bawah ini pada file excel template rekap (.xlsx) lalu upload melalui tombol di samping. Sistem akan mengganti "Kode Template" di dalam excel dengan jumlah rekap belanja Anda!.</small>
@@ -11154,12 +11232,12 @@ function initApp() {
 </div>
 
         <div id="tab-rekening" class="tab-content">
-            <div class="card" style="margin-top:20px;">
+            <div class="card">
                 <h3 style="margin-top:0">${iconSvg("briefcase", 17)} Data Rekening Belanja</h3>
-                <div style="background: #f0f9ff; border: 1px solid #e0f2fe; padding: 15px; border-radius: 12px; margin-bottom: 15px;">
-                    <h4 style="margin:0 0 8px 0; font-size:14px;">${iconSvg("download", 15)} Import Rekening dari Excel</h4>
-                    <p style="margin:0 0 12px 0; color:#0369a1; font-size:13px;">Gunakan file Excel dengan header: <strong>kode_rekening_belanja</strong>, <strong>nama_rekening_belanja</strong>, <strong>rekap_rekening_belanja</strong>, <strong>nilai_kapitalisasi_belanja</strong>.</p>
-                    <div style="display:flex; gap:10px; align-items:center;">
+                <div class="rekening-import">
+                    <h4>${iconSvg("download", 15)} Import Rekening dari Excel</h4>
+                    <p>Gunakan file Excel dengan header: <strong>kode_rekening_belanja</strong>, <strong>nama_rekening_belanja</strong>, <strong>rekap_rekening_belanja</strong>, <strong>nilai_kapitalisasi_belanja</strong>.</p>
+                    <div class="rekening-import-controls">
                         <input type="file" id="excelFileRekening" accept=".xlsx,.xls" style="font-size:12px;">
                         <button class="btn btn-primary btn-sm" onclick="importMasterRekeningBelanja()">Import Rekening</button>
                     </div>

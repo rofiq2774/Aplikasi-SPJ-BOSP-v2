@@ -4792,8 +4792,8 @@ function draftRkasItemCell(item, itemIndex) {
       oninput="updateDraftRkasCustomName(${itemIndex},this.value)">`
     }
     ${itemRange}
-    ${isBkuRealized ? '<small class="draft-rkas-bku-status">Realisasi BKU - terkunci</small>' : ""}
-    ${item.has_bku_remainder ? '<small class="draft-rkas-bku-remainder">Sisa belum terealisasi</small>' : ""}
+    ${isBkuRealized ? '<small class="draft-rkas-bku-status">Terealisasi</small>' : ""}
+    ${item.has_bku_remainder ? '<small class="draft-rkas-bku-remainder">Sisa</small>' : ""}
     <div class="draft-rkas-item-copy">${draftRkasCopyButton(itemId, "ID barang")}</div>
   </div>`;
 }

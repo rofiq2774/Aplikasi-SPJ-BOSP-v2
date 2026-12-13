@@ -2606,6 +2606,9 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
                 "items": [
                     {
                         "item_id": "rapbs-1",
+                        "id_barang": "barang-1",
+                        "annual_volume": 3,
+                        "annual_amount": 250000,
                         "activity_code": "02.01",
                         "activity_name": "Kegiatan",
                         "account_code": "5.1.02",
@@ -2619,6 +2622,9 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
                     },
                     {
                         "item_id": "rapbs-1",
+                        "id_barang": "barang-1",
+                        "annual_volume": 3,
+                        "annual_amount": 250000,
                         "activity_code": "02.01",
                         "activity_name": "Kegiatan",
                         "account_code": "5.1.02",
@@ -2632,6 +2638,9 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
                     },
                     {
                         "item_id": "rapbs-1",
+                        "id_barang": "barang-1",
+                        "annual_volume": 3,
+                        "annual_amount": 250000,
                         "activity_code": "02.01",
                         "activity_name": "Kegiatan",
                         "account_code": "5.1.02",
@@ -2662,6 +2671,7 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
             "budget_id": "budget-2026-1",
             "revision": 200,
             "pagu": 1200000,
+            "is_active": None,
             "revision_label": "Perubahan ke-2",
         }
     ]
@@ -2675,6 +2685,9 @@ def test_rkas_sync_persists_context_and_monthly_items(spj_client):
     assert details.status_code == 200
     assert [item["month"] for item in details.json()["data"]] == [1, 2]
     assert [item["amount"] for item in details.json()["data"]] == [30000, 50000]
+    assert all(item["id_barang"] == "barang-1" for item in details.json()["data"])
+    assert all(item["annual_volume"] == 3 for item in details.json()["data"])
+    assert all(item["annual_amount"] == 250000 for item in details.json()["data"])
     assert details.json()["context"]["revision_label"] == "Perubahan ke-2"
     assert details.json()["context"]["pagu"] == 1200000
 
@@ -2719,6 +2732,45 @@ def test_rkas_sync_notifies_when_duplicate_budget_ids_can_be_migrated(spj_client
     assert response.json()["restart_scopes"] == [
         {"fiscal_year": 2026, "source_fund_name": "BOS Reguler"}
     ]
+
+
+def test_rkas_sync_preserves_arkas_active_revision_state(spj_client):
+    response = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOS Reguler",
+                    "budget_id": "budget-initial",
+                    "revision": 0,
+                    "pagu": 100,
+                    "is_active": False,
+                    "items": [],
+                },
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOS Reguler",
+                    "budget_id": "budget-revision",
+                    "revision": 101,
+                    "pagu": 110,
+                    "is_active": True,
+                    "items": [],
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    contexts = spj_client.get("/api/rkas").json()["data"]
+    assert {
+        context["budget_id"]: context["is_active"] for context in contexts
+    } == {
+        "budget-initial": False,
+        "budget-revision": True,
+    }
 
 
 def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
@@ -2961,6 +3013,23 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
         },
     )
     assert different_units.status_code == 200, different_units.text
+
+    realized_and_remaining = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                repeated_reference_item,
+                {
+                    **repeated_reference_item,
+                    "is_bku_remainder": True,
+                    "monthly_volumes": [0, 1] + [0] * 10,
+                },
+            ],
+        },
+    )
+    assert realized_and_remaining.status_code == 200, realized_and_remaining.text
+    assert realized_and_remaining.json()["item_count"] == 2
 
     identical_rows = spj_client.put(
         "/api/rkas/draft/items",

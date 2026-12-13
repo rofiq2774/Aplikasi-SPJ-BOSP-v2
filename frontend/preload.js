@@ -21,7 +21,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("read-arkas-budget", filters),
   readArkasContexts: () => ipcRenderer.invoke("read-arkas-contexts"),
   readArkasRkasContexts: () =>
-    ipcRenderer.invoke("read-arkas-contexts", { includeUnapproved: true }),
+    ipcRenderer.invoke("read-arkas-contexts", {
+      includeUnapproved: true,
+      includeAllRevisions: true,
+    }),
   getArkasDatabaseInfo: () => ipcRenderer.invoke("get-arkas-database-info"),
   selectArkasDatabase: () => ipcRenderer.invoke("select-arkas-database"),
   getArialPdfFonts: () => ipcRenderer.invoke("get-arial-pdf-fonts"),

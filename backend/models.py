@@ -217,6 +217,7 @@ class RkasAnggaran(Base):
     budget_id = Column(String, nullable=False)
     revision = Column(Integer, nullable=False, default=0)
     pagu = Column(Float, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=True)
     synced_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
@@ -238,6 +239,9 @@ class RkasItem(Base):
         Integer, ForeignKey("rkas_anggaran.id", ondelete="CASCADE"), nullable=False, index=True
     )
     item_id = Column(String, nullable=False)
+    id_barang = Column(String, nullable=True)
+    annual_volume = Column(Float, nullable=True)
+    annual_amount = Column(Float, nullable=True)
     activity_code = Column(String, nullable=False, default="")
     activity_name = Column(String, nullable=False, default="")
     account_code = Column(String, nullable=False, default="")

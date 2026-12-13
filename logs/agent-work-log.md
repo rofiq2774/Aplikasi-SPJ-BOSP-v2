@@ -2,6 +2,109 @@
 
 Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+07:00).
 
+## 2026-12-12 20:47:13 +07:00
+
+- **Jenis pekerjaan:** Fitur / perhitungan selisih anggaran dan persentase tahap Draft RKAS.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js` — menambahkan perhitungan total baseline RKAS tahunan dan selisih terhadap total Draft.
+  - `frontend/src/app.js` — mengganti pembatas tahap tetap 50% dengan persentase aktual Tahap 1 dan Tahap 2 serta catatan deviasi terhadap 50%.
+  - `frontend/src/app.js` — menambahkan kartu ringkasan `Selisih terhadap RKAS`.
+  - `frontend/src/styles.css` — menambahkan status visual deviasi tahap dan menyesuaikan ringkasan desktop menjadi enam kartu.
+  - `logs/agent-work-log.md` — menambahkan catatan perubahan dan hasil validasi.
+- **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-12 22:11:47 +07:00
+
+- **Jenis pekerjaan:** koreksi perhitungan selisih BKU dan pagu pada Draft RKAS.
+- **Skill:** tidak ditemukan skill di `skills/` yang relevan untuk koreksi logika pagu Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:2062-2101` — hitung selisih tahunan per item baseline RKAS yang memiliki transaksi BKU cocok; akumulasi hanya selisih positif dari anggaran item dikurangi realisasi tahunannya.
+  - `frontend/src/app.js:2847-2869, 2929-2932` — tampilkan nilai selisih di bawah pagu, jumlahkan ke pagu tersedia, dan hitung ulang Sisa Pagu berdasarkan pagu setelah selisih.
+  - `frontend/src/app.js:11614-11639` — pindahkan keterangan selisih ke kartu Pagu RKAS dan hapus kartu selisih lama.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:** `node --check frontend/src/app.js`, `git diff --check`, `npm run build:react`, dan pemeriksaan kalkulasi terarah lulus; contoh Rp105.000 - Rp103.500 menghasilkan selisih Rp1.500, ID tidak cocok menghasilkan Rp0, dan realisasi melebihi anggaran tidak menghasilkan selisih negatif.
+- **Status:** BERHASIL.
+
+## 2026-12-12 20:35:09 +07:00
+
+- **Jenis pekerjaan:** Perbaikan bug / status warna Draft RKAS yang salah tanpa revisi.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js` — menambahkan normalisasi angka Draft RKAS agar `null` tidak dianggap berbeda dari nilai nol RKAS.
+  - `frontend/src/app.js` — mengecualikan harga yang persis sama dengan baseline RKAS dari validasi rentang referensi agar tidak menimbulkan border merah tanpa revisi.
+  - `logs/agent-work-log.md` — menambahkan catatan perbaikan dan hasil validasi.
+- **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-12 20:29:42 +07:00
+
+- **Jenis pekerjaan:** Perbaikan legenda / penyederhanaan status penghapusan Draft RKAS.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js:4584-4588` — menggabungkan keterangan penghapusan bulanan dan tahunan menjadi satu label `Dihapus`.
+  - `frontend/src/styles.css:2728-2732` — memastikan kotak keterangan `Dihapus` berwarna merah dan menghapus aturan putih lama.
+  - `logs/agent-work-log.md` — menambahkan catatan revisi dan hasil validasi.
+- **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-12 20:25:38 +07:00
+
+- **Jenis pekerjaan:** Perbaikan layout / legenda status Draft RKAS.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js:4582-4590` — meletakkan legenda setelah penutup tabel sehingga berada di bawah tabel.
+  - `frontend/src/styles.css:2311-2315` — mengubah kontainer Draft RKAS menjadi flex kolom pada desktop agar tabel dan legenda tersusun vertikal.
+  - `frontend/src/styles.css:2690-2705` — menjaga legenda sebagai elemen non-fleksibel dan ringkas di bagian bawah.
+  - `logs/agent-work-log.md` — menambahkan catatan revisi dan hasil validasi.
+- **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil. Peringatan ukuran chunk React di atas 500 kB tetap ada.
+- **Status:** BERHASIL.
+
+## 2026-12-12 20:21:01 +07:00
+
+- **Jenis pekerjaan:** Perbaikan / inisialisasi Draft RKAS dan penempatan legenda status.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js:1805-1831` — memuat referensi barang sebelum membuat Draft dari RKAS dan memilih Draft tersimpan atau baseline RKAS.
+  - `frontend/src/app.js:1883-1930` — menambahkan pencocokan referensi barang serta pembentukan baris Draft langsung dari rincian RKAS.
+  - `frontend/src/app.js:4581-4590` — memindahkan legenda status ke bawah tabel dan memperpendek label status.
+  - `frontend/src/styles.css:2690-2710` — mengecilkan serta merapikan tampilan legenda di bawah tabel.
+  - `logs/agent-work-log.md` — menambahkan catatan revisi dan hasil validasi ini.
+- **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil. Peringatan bundle tetap ada untuk ukuran chunk React di atas 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-12 20:12:30 +07:00
+
+- **Jenis pekerjaan:** Fitur / sinkronisasi perbandingan Draft RKAS dengan RKAS.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js:308-311` — menambahkan data pembanding RKAS untuk status perbandingan Draft RKAS.
+  - `frontend/src/app.js:1819-1822` — memuat dan mencocokkan data RKAS sebagai baseline setiap baris Draft RKAS.
+  - `frontend/src/app.js:1837-1945` — menambahkan agregasi RKAS bulanan, pencocokan baris, serta deteksi baris baru, revisi, dan penghapusan.
+  - `frontend/src/app.js:4167-4230` — menerapkan status warna pada kegiatan, uraian, rekening, barang, volume bulanan, satuan, harga, dan total baris.
+  - `frontend/src/app.js:3585-3607` — mempertahankan baris RKAS yang dihapus Draft sebagai baris merah satu tahun.
+  - `frontend/src/app.js:4427-4488` — memperbarui penanda perubahan secara interaktif dan menampilkan legenda status.
+  - `frontend/src/styles.css:2685-2758` — menambahkan gaya hijau muda untuk baris baru, kuning untuk revisi, dan merah untuk penghapusan bulanan maupun tahunan.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan dan hasil validasi ini.
+- **Validasi:** `git diff --check` berhasil; build lengkap `npm run build` berhasil, mencakup backend PyInstaller, frontend Vite, dan paket Electron/NSIS. Build mencatat peringatan ukuran chunk React di atas 500 kB serta metadata `description`/`author` aplikasi Electron yang belum tersedia.
+- **Status:** BERHASIL.
+
+## 2026-12-12 20:20:00 +07:00
+
+- **Jenis pekerjaan:** Fitur / revisi tampilan laporan RKAS.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js:303-307` — menambahkan state periode tahapan dan periode rekap RKAS.
+  - `frontend/src/app.js:1349-1353` — mereset state periode saat konteks RKAS baru ditampilkan.
+  - `frontend/src/app.js:1361-1381` — menambahkan fungsi pilihan tampilan, tahapan, bulan, dan periode rekap.
+  - `frontend/src/app.js:1437-1516` — menambahkan agregasi data dan tampilan rincian per Tahap 1 atau Tahap 2.
+  - `frontend/src/app.js:1541-1612` — menerapkan filter Tahunan, tahapan, dan bulanan pada Rekap Barang/Jasa & Modal serta menyusun kontrol periodenya.
+  - `frontend/src/app.js:11369-11372` — mengekspos fungsi pilihan periode ke handler tombol UI.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan dan hasil validasi ini.
+- **Validasi:** `git diff --check` berhasil; build lengkap `npm run build` berhasil, mencakup build backend PyInstaller, build React/Vite, dan paket Electron/NSIS. Build mencatat peringatan ukuran chunk React di atas 500 kB serta metadata `description`/`author` aplikasi Electron yang belum tersedia.
+- **Status:** BERHASIL.
+
 ## 2026-12-10 05:40:28 +07:00
 
 - **Jenis pekerjaan:** Dokumentasi / konfigurasi instruksi AI agent.
@@ -179,3 +282,208 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - Backend: `python -m pytest -q` -> 67 test lulus, 1 warning dependensi PyPDF2.
   - Frontend: tes konfigurasi, VFS/font, dan penanganan font hilang -> 10 test lulus.
   - Temuan yang masih bersifat pengujian: suite PDF penuh memiliki 4 kegagalan pada fixture/font sintetis dan asumsi layout lama; tidak ada kegagalan implementasi font nyata yang teridentifikasi setelah jalur font target lulus.
+
+## 2026-12-12 21:09:20 +07:00
+
+- **Jenis pekerjaan:** fitur perhitungan selisih anggaran Draft RKAS terhadap realisasi BKU.
+- **Skill:** tidak ditemukan skill di `skills/` yang relevan untuk perubahan kalkulasi Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:313, 1661-1729, 1742-1779` — memuat transaksi BKU dalam konteks tahun, sumber dana, dan anggaran aktif serta membersihkan data saat konteks berubah.
+  - `frontend/src/app.js:2055-2085, 2905-2915, 11621-11625` — menjumlahkan pengeluaran BKU hanya bila kode kegiatan, kode rekening, dan ID item RKAS cocok; menampilkan selisih `jumlah anggaran - BKU` serta rincian total BKU yang cocok.
+  - `frontend/src/styles.css:2269-2272` — memberi gaya ringkas pada keterangan realisasi BKU.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Catatan pencocokan ID:** data BKU ARKAS menyimpan `arkas_item_id` yang bersumber dari `rapbs.id_rapbs`; ID tersebut dicocokkan dengan ID item RKAS pada baseline Draft, bukan dengan `ref_acuan_barang.id_barang` yang tidak tersedia pada data transaksi BKU.
+- **Validasi:** `node --check frontend/src/app.js`, `git diff --check`, dan `npm run build` berhasil (PyInstaller backend, Vite, dan paket Electron/NSIS); warning ukuran chunk Vite dan warning metadata/deprecation build tidak menggagalkan proses.
+- **Status:** BERHASIL.
+
+## 2026-12-12 22:14:07 +07:00
+
+- **Jenis pekerjaan:** investigasi nilai selisih BKU Rp0 pada Draft RKAS.
+- **File aplikasi:** tidak ada perubahan kode; hanya [frontend/src/app.js](../frontend/src/app.js) dan jalur data BKU/RKAS yang diperiksa.
+- **Temuan:** perhitungan hanya menambah selisih bila ada realisasi BKU yang cocok dengan kode kegiatan, kode rekening, dan ID item RKAS; permintaan BKU juga dibatasi pada anggaran/revisi terpilih. Tanpa data BKU yang cocok, hasilnya Rp0. Perlu konfirmasi konteks/sumber BKU untuk menentukan penyebab spesifik.
+- **Validasi:** tidak dijalankan; investigasi terhenti setelah pengguna membatalkan pertanyaan klarifikasi.
+- **Status:** GAGAL (terhenti atas pembatalan pengguna; penyebab spesifik nilai Rp0 belum dapat dipastikan).
+
+## 2026-12-12 22:30:03 +07:00
+
+- **Jenis pekerjaan:** investigasi metode selisih anggaran yang dapat dianggarkan ulang dan koreksi pencocokan lintas revisi.
+- **File terdampak:**
+  - `frontend/src/app.js:1820-1880, 2118-2123, 2878-2900, 11650-11658` — memuat RKAS riwayat untuk tahun/sumber dana terpilih, meminta BKU lintas revisi, serta menampilkan jumlah transaksi BKU cocok.
+  - `frontend/src/rkasSavings.mjs:1-55` — mencocokkan tahun/sumber dana dan tiga kunci kegiatan, rekening, ID item; memilih alokasi revisi terbaru bila ID yang sama muncul kembali.
+  - `frontend/tests/rkasSavings.test.mjs:26-65` — menguji kecocokan lintas revisi, batas tahun/sumber/ID, serta selisih positif.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan yang terhenti ini.
+- **Investigasi `tes/index.js`:** file tersebut tidak ditemukan; pencarian hanya menemukan `frontend/index.js`, yaitu proses utama Electron, bukan implementasi hitung selisih. Klarifikasi path dibatalkan pengguna.
+- **Validasi:** untuk perubahan pencocokan terakhir tidak dijalankan; tes dan build sebelumnya mendahului perubahan tersebut.
+- **Status:** GAGAL (analisis terhenti setelah klarifikasi dibatalkan; kalkulasi terbaru belum divalidasi).
+
+## 2026-12-12 22:34:55 +07:00
+
+- **Jenis pekerjaan:** analisis mendalam rumus selisih anggaran yang dapat dianggarkan ulang.
+- **File terdampak:**
+  - `tes/index.js:21974-21987` (dibaca saja) — menelusuri query utama perhitungan selisih.
+  - `tes/index.js:110190-110215` dan `tes/index.js:59601-59604` (dibaca saja) — menelusuri pemilihan rentang tanggal dari anggaran/periode.
+  - `frontend/arkasReader.cjs:318-326, 840-873` dan `frontend/src/app.js:1751-1792` (dibaca saja) — memeriksa cakupan versi BKU yang diimpor dan dipakai Draft.
+  - `frontend/src/rkasSavings.mjs:5-55` dan `frontend/tests/rkasSavings.test.mjs:1-80` (dibaca saja) — membandingkan kalkulasi dan tes saat ini dengan rumus referensi.
+  - `logs/agent-work-log.md:319-332` — menambahkan catatan analisis ini.
+- **Temuan:** rumus referensi menghitung `r.jumlah - SUM(ku.saldo)` hanya ketika jumlah volume rencana sama persis dengan total volume realisasi. BKU dibatasi ke `id_ref_bku IN (4, 24, 15, 35)`, tanggal rentang yang diberikan, satu `id_anggaran` yang sama, serta baris RKAS yang sama (`id_rapbs`, `id_ref_kode`, `kode_rekening`, `id_barang`). Tanpa BKU yang cocok atau bila volume realisasi belum memenuhi volume rencana, hasil item adalah 0.
+- **Ketidakcocokan aplikasi:** helper Draft saat ini tidak memeriksa kesamaan volume dan tidak menyertakan `budget_id` maupun `id_barang` pada kunci; query impor transaksi ARKAS juga hanya memilih revisi aktif dengan nomor revisi tertinggi. Karena itu, BKU dari revisi lama belum tersedia untuk penghitungan Draft meski RKAS historisnya tersinkron.
+- **Arah koreksi:** hitung tiap versi anggaran secara terpisah memakai BKU dari `id_anggaran` yang sama, lalu agregasikan hanya dalam tahun dan sumber dana yang dipilih. Pertahankan syarat volume yang sama; selisih positif baru dapat ditambahkan ke pagu. Tidak ada kode aplikasi yang diubah pada pekerjaan analisis ini.
+- **Validasi:** `git diff --check` berhasil; tes/build tidak dijalankan karena tidak ada perubahan kode aplikasi.
+- **Status:** BERHASIL (analisis rumus dan ketidakcocokan alur data selesai).
+
+## 2026-12-12 22:48:29 +07:00
+
+- **Jenis pekerjaan:** perbaikan kalkulasi selisih BKU dan pembacaan RKAS lintas revisi.
+- **File terdampak:**
+  - `frontend/arkasReader.cjs:265-360, 527-589, 855-898` — menambahkan pembacaan BKU seluruh revisi per tahun/sumber dana, batas tanggal tahunan, ID barang, serta volume dan jumlah rencana tahunan ARKAS.
+  - `frontend/src/rkasSavings.mjs:1-91` — menghitung selisih per anggaran/baris yang sama; hanya mengakui selisih positif bila volume rencana dan realisasi sama.
+  - `frontend/src/app.js:1770-1826, 1948-2005, 2918-2945, 11700-11706` — Draft membaca BKU historis dari database ARKAS tersimpan dan menampilkan peringatan bila data historis belum tersedia.
+  - `backend/models.py:238-244` dan `backend/main.py:446-455, 4168-4185, 4300-4320` — menyimpan serta mengembalikan ID barang dan total rencana tahunan; kolom baru nullable agar database lama tetap dapat dibuka.
+  - `frontend/tests/arkasReader.transactions.test.mjs`, `frontend/tests/arkasReader.rkas.test.mjs`, `frontend/tests/rkasSavings.test.mjs`, `backend/tests/test_spj_json_flow.py` — menguji filter revisi/tanggal, persistensi identitas dan total tahunan, kecocokan volume, batas anggaran, dan selisih.
+  - `logs/agent-work-log.md:334-346` — mencatat pekerjaan dan hasil validasi.
+- **Temuan/perilaku:** pembacaan historis hanya dipakai untuk Draft, sehingga impor dan daftar BKU biasa tetap memakai perilaku lama. Tiap revisi dihitung dengan BKU yang memiliki `budget_id` sama; total revisi hanya dijumlahkan dalam tahun dan sumber dana yang sedang dipilih. Data rencana lama yang belum memiliki kolom tahunan memakai fallback jumlah bulanan.
+- **Validasi:** 17 tes frontend terarah lulus; 67 tes backend lulus; build Vite berhasil (hanya warning ukuran chunk); pemeriksaan sintaks JavaScript dan `git diff --check` berhasil. Suite frontend penuh masih memiliki 3 kegagalan PDF yang tidak terkait perubahan ini.
+- **Status:** BERHASIL.
+
+## 2026-12-12 22:57:29 +07:00
+
+- **Jenis pekerjaan:** perbaikan tampilan sisa pagu negatif pada Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasSavings.mjs:82-109` — memisahkan sisa pagu nonnegatif dari nilai kelebihan anggaran dan menghitung jumlah item dengan volume realisasi penuh.
+  - `frontend/src/app.js:2930-2950, 3019-3035, 11743-11746` — menampilkan Sisa Pagu minimal Rp0, menandai kartu merah serta memperlihatkan nilai kelebihan; menampilkan jumlah item dengan volume BKU terpenuhi.
+  - `frontend/tests/rkasSavings.test.mjs:115-124` — menguji saldo positif dan kondisi Draft melebihi pagu.
+  - `logs/agent-work-log.md:348-358` — mencatat pekerjaan dan hasil validasi.
+- **Perilaku:** kelebihan anggaran tidak disembunyikan; Sisa Pagu tampil Rp0 dan selisih lebih ditampilkan sebagai peringatan merah terpisah.
+- **Validasi:** 18 tes frontend terarah lulus; build Vite, pemeriksaan sintaks JavaScript, dan `git diff --check` berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-12 23:11:27 +07:00
+
+- **Jenis pekerjaan:** penyederhanaan tampilan ringkasan Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:11713-11716` — meringkas kartu menjadi Pagu RKAS dan Selisih Pagu; rincian Penghematan BKU, Pagu setelah selisih, jumlah transaksi BKU, dan jumlah versi RKAS pembanding dihapus.
+  - `logs/agent-work-log.md:360-367` — menambahkan catatan pekerjaan ini.
+- **Validasi:** 6 tes `node --test frontend/tests/rkasSavings.test.mjs` lulus; `node --check frontend/src/app.js`, `git diff --check`, dan build Vite berhasil. Build menampilkan peringatan ukuran chunk; `npm test` tidak tersedia di frontend.
+- **Status:** BERHASIL.
+
+## 2026-12-12 23:03:42 +07:00
+
+- **Jenis pekerjaan:** penyesuaian rumus selisih pagu sesuai klarifikasi pengguna.
+- **File terdampak:**
+  - `frontend/src/rkasSavings.mjs:104-110` — menghitung selisih positif sebagai total Draft dikurangi Pagu RKAS, menambahkan selisih ke pagu, dan menjaga sisa pagu minimal nol.
+  - `frontend/src/app.js:2929-2955, 3019-3021, 11733-11746` — menampilkan Selisih Pagu dan Pagu setelah selisih; penghematan BKU tetap ditampilkan terpisah.
+  - `frontend/tests/rkasSavings.test.mjs:115-130` — menguji selisih dan hasil tepat Rp1.162.360 pada angka contoh.
+  - `logs/agent-work-log.md:360-370` — mencatat klarifikasi dan hasil validasi.
+- **Validasi:** 18 tes frontend terarah lulus; build Vite, pemeriksaan sintaks JavaScript, dan `git diff --check` berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-13 06:51:45 +07:00
+
+- **Jenis pekerjaan:** penyesuaian ukuran kartu ringkasan Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/styles.css:2144-2145` — mengurangi padding panel Draft RKAS.
+  - `frontend/src/styles.css:2241-2303` — mengurangi padding, jarak, radius, dan ukuran font kartu ringkasan agar area tabel lebih luas.
+  - `logs/agent-work-log.md:380-388` — mencatat perubahan dan validasi.
+- **Validasi:** build Vite berhasil dengan peringatan chunk besar yang sudah ada; `git diff --check` berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-13 06:56:19 +07:00
+
+- **Jenis pekerjaan:** koreksi persentase alokasi Tahap 1 dan Tahap 2 Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:3001-3009` — memakai Pagu setelah Selisih Pagu sebagai denominator persentase kedua tahap.
+  - `frontend/src/rkasSavings.mjs:116-119` — menghitung persentase tahap terhadap pagu yang disesuaikan.
+  - `frontend/tests/rkasSavings.test.mjs:134-144` — menguji angka contoh, pembulatan satu desimal, dan denominator nol.
+  - `logs/agent-work-log.md:390-399` — mencatat perubahan dan validasi.
+- **Validasi:** 7 tes `rkasSavings.test.mjs` lulus; `node --check frontend/src/app.js`, build Vite, dan `git diff --check` berhasil. Build menampilkan peringatan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-13 07:03:36 +07:00
+
+- **Jenis pekerjaan:** pengelompokan riwayat dan pemilihan revisi aktif RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:1330-1410, 1681-1760` — mengganti baris per revisi menjadi dropdown riwayat, memilih revisi aktif, dan membatasi dropdown Draft RKAS ke satu revisi aktif per tahun/sumber dana.
+  - `frontend/src/rkasContexts.mjs:1-52` — mengelompokkan riwayat menurut tahun/sumber dana; konteks lama tanpa status aktif meminta sinkronisasi ulang.
+  - `frontend/arkasReader.cjs:971-1014, 1189-1205` — membaca dan menyertakan status aktif ARKAS, termasuk revisi aktif yang belum disahkan.
+  - `backend/main.py:470, 4168, 4257, 4303` — menerima, menyimpan, dan mengembalikan status aktif.
+  - `backend/models.py:217-220` — menambahkan kolom status aktif pada konteks RKAS.
+  - `backend/alembic/versions/f6a31c9d2b84_add_rkas_active_state.py:1-32` — migrasi kolom status aktif.
+  - `frontend/tests/arkasReader.rkas.test.mjs:208-240`, `frontend/tests/rkasContexts.test.mjs:1-73`, `backend/tests/test_spj_json_flow.py:2737-2775` — menguji pemilihan revisi dan persistensi status aktif.
+  - `logs/agent-work-log.md:401-416` — mencatat perubahan dan validasi.
+- **Validasi:** 13 tes frontend terarah dan 29 tes backend RKAS lulus; build Vite, pemeriksaan sintaks, `git diff --check`, migrasi upgrade/downgrade pada SQLite sementara, dan pemeriksaan Alembic head berhasil. Build memperingatkan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-13 07:23:23 +07:00
+
+- **Jenis pekerjaan:** penambahan indikator progres sinkronisasi RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:1207-1360` — menampilkan progres bertahap saat membaca daftar, mengambil rincian tiap anggaran, menyimpan, dan menyelesaikan sinkronisasi.
+  - `frontend/src/styles.css:2305-2362, 3716-3728` — membuat indikator progres melingkar dengan persentase di tengah, keterangan tahap di samping, dan tata letak responsif.
+  - `logs/agent-work-log.md:416-424` — mencatat perubahan dan validasi.
+- **Validasi:** build Vite, `node --check frontend/src/app.js`, dan `git diff --check` berhasil. Build tetap menampilkan peringatan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-13 07:29:54 +07:00
+
+- **Jenis pekerjaan:** penambahan progres detail sinkronisasi Referensi Barang ARKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:1343-1367, 6375-6538` — menggunakan indikator progres bersama untuk menampilkan pemilihan cakupan, pembacaan jumlah barang, penyimpanan, pemuatan ulang, dan ringkasan hasil.
+  - `frontend/src/styles.css:2305-2362, 3716-3728` — menggunakan kembali tampilan lingkaran progres RKAS.
+  - `logs/agent-work-log.md:426-434` — mencatat perubahan dan validasi.
+- **Validasi:** build Vite, `node --check frontend/src/app.js`, dan `git diff --check` berhasil. Build memperingatkan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-13 07:50:00 +07:00
+
+- **Jenis pekerjaan:** investigasi kesulitan mengubah lebar kolom Draft RKAS.
+- **File terdampak:**
+  - Tidak ada perubahan pada kode aplikasi. Pemeriksaan dilakukan pada `frontend/src/app.js:353-382, 4690-4819, 4875-4891` dan `frontend/src/styles.css:2803-2807, 2824-2833, 2911-2945`.
+  - `logs/agent-work-log.md:436-444` — mencatat temuan investigasi dan validasi.
+- **Temuan:** pegangan resize hanya selebar 8 px dan garis visualnya selebar 2 px; tabel `.draft-rkas-table` belum mengaktifkan `table-layout: fixed`, sedangkan deklarasi `table-layout: fixed` berada pada selector `input`/`textarea` dan tidak mengatur layout tabel. Browser masih dapat menentukan lebar kolom berdasarkan konten sel, sehingga perubahan lebar tidak selalu terasa presisi. Screenshot menunjukkan affordance pegangan yang sulit dikenali.
+- **Validasi:** inspeksi kode, CSS, dan screenshot; tidak menjalankan tes karena tidak ada kode aplikasi yang diubah. Skill inti `antislop` yang dirujuk oleh `antislop-ui` tidak tersedia pada folder skill.
+- **Status:** BERHASIL (analisis selesai; perbaikan belum dilakukan).
+
+## 2026-12-13 07:54:00 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug resize kolom Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/styles.css:2803-2807` — menetapkan `table-layout: fixed` pada tabel Draft RKAS agar ukuran dari `<colgroup>` dan perhitungan offset kolom beku diterapkan konsisten.
+  - `frontend/src/styles.css:2911-2933` — memperlebar target pegangan resize dari 8 px menjadi 14 px dan menampilkan garis pegangan tipis sebelum hover agar batas kolom lebih mudah ditemukan.
+  - `logs/agent-work-log.md:446-454` — mencatat perubahan dan validasi.
+- **Validasi:** `npm --prefix frontend run build` berhasil (peringatan ukuran chunk besar); `node --check frontend/src/app.js` dan `git diff --check` berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-13 08:52:34 +07:00
+
+- **Jenis pekerjaan:** perbaikan pemetaan realisasi BKU ke Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasRealization.mjs:105-218` — mengelompokkan transaksi per harga satuan; harga yang sama menjumlahkan volume per bulan, harga berbeda menghasilkan baris terpisah, dan realisasi sebelum bulan anggaran tetap ditolak.
+  - `frontend/src/app.js:2051-2081, 2211-2370` — merekonsiliasi Draft tersimpan menjadi baris per kelompok harga BKU, menjaga referensi baseline tiap baris, serta menandai Draft perlu disimpan bila nilainya berubah.
+  - `frontend/tests/rkasRealization.test.mjs:34-95` — menguji pemisahan harga berbeda dan penggabungan transaksi dengan harga yang sama.
+  - `logs/agent-work-log.md:456-466` — mencatat pekerjaan ini.
+- **Validasi:** tes BKU terarah lulus (6/6); `node --check` untuk kedua berkas JavaScript dan `git diff --check` lulus; build Vite berhasil dengan peringatan ukuran chunk. Tes frontend penuh: 39/50 lulus; 11 tes PDF gagal saat resolver tidak menemukan `src/pdf/spjPdf.js`.
+- **Status:** BERHASIL untuk perubahan BKU; kegagalan tes PDF dicatat sebagai kendala validasi terpisah.
+
+## 2026-12-13 09:08:18 +07:00
+
+- **Jenis pekerjaan:** fitur / pemetaan sisa volume dan penguncian realisasi BKU di Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasRealization.mjs:105-253` — mengurangi sisa anggaran menggunakan volume BKU per bulan, mempertahankan sisa pada bulan-bulan yang dianggarkan, lalu menempatkannya sebelum baris realisasi.
+  - `frontend/src/app.js:2213-2390, 4756-4870, 5244` — merekonsiliasi baris sisa dan realisasi; sel realisasi dari Nama Kegiatan sampai Aksi dibuat tidak dapat diedit, sedangkan baris sisa tetap dapat diedit.
+  - `frontend/src/styles.css:2814-2844` — membedakan tampilan baris BKU terkunci dan label status sisa/realisasi.
+  - `frontend/tests/rkasRealization.test.mjs:97-116` — menguji penghitungan sisa tahunan dan penempatannya pada bulan anggaran.
+  - `backend/main.py:478, 4619` — membedakan baris sisa saat validasi duplikat sehingga sisa dan realisasi dengan harga sama dapat disimpan.
+  - `backend/tests/test_spj_json_flow.py:3017-3032` — menguji penyimpanan baris sisa dan realisasi dengan rincian/harga sama.
+  - `logs/agent-work-log.md:467-479` — mencatat pekerjaan ini.
+- **Validasi:** tes pemetaan BKU lulus (7/7); tes API Draft RKAS lulus (1/1); pemeriksaan sintaks JavaScript/Python dan `git diff --check` lulus; build produksi Vite berhasil dengan peringatan ukuran chunk.
+- **Status:** BERHASIL.
+
+## 2026-12-13 09:25:24 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / sisa volume BKU salah akibat deduplikasi antar revisi.
+- **File terdampak:**
+  - `frontend/src/rkasRealization.mjs:15-75` — memilih revisi terbaru per bukti dan barang, tetapi mempertahankan semua baris BKU dalam revisi tersebut agar volume yang terpecah tidak hilang.
+  - `frontend/tests/rkasRealization.test.mjs:165-215` — menambahkan regresi sesuai kasus gambar: anggaran 63 unit, revisi lama 50 unit, revisi terbaru terdiri dari 54 + 9 unit; hasil pemetaan tidak menyisakan volume palsu.
+  - `logs/agent-work-log.md:481-490` — mencatat perbaikan dan validasi.
+- **Validasi:** tes pemetaan BKU lulus (7/7); `node --check frontend/src/rkasRealization.mjs` dan `git diff --check` lulus; build frontend produksi berhasil dengan peringatan ukuran chunk.
+- **Status:** BERHASIL.

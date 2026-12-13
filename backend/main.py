@@ -445,6 +445,9 @@ class RekapBelanjaExcelRequest(BaseModel):
 
 class RkasItemRequest(BaseModel):
     item_id: str
+    id_barang: Optional[str] = ""
+    annual_volume: Optional[float] = None
+    annual_amount: Optional[float] = None
     activity_code: str = ""
     activity_name: str = ""
     account_code: str = ""
@@ -464,6 +467,7 @@ class RkasContextRequest(BaseModel):
     budget_id: str
     revision: int = 0
     pagu: float = 0
+    is_active: Optional[bool] = None
     items: List[RkasItemRequest] = []
 
 
@@ -473,6 +477,7 @@ class RkasSyncRequest(BaseModel):
 
 class DraftRkasItemRequest(BaseModel):
     master_barang_arkas_id: int
+    is_bku_remainder: bool = False
     activity_code: str = ""
     activity_name: str = ""
     nama_barang_custom: str = ""
@@ -4161,10 +4166,14 @@ async def sync_rkas_data(
             context.source_fund_name = incoming.source_fund_name.strip()
             context.revision = incoming.revision
             context.pagu = incoming.pagu
+            context.is_active = incoming.is_active
             db.add_all([
                 RkasItem(
                     rkas_anggaran_id=context.id,
                     item_id=item.item_id.strip(),
+                    id_barang=(item.id_barang or "").strip() or None,
+                    annual_volume=item.annual_volume,
+                    annual_amount=item.annual_amount,
                     activity_code=item.activity_code.strip(),
                     activity_name=item.activity_name.strip(),
                     account_code=item.account_code.strip(),
@@ -4246,6 +4255,7 @@ async def get_rkas_contexts(db: AsyncSession = Depends(get_db)):
                 "budget_id": item.budget_id,
                 "revision": item.revision,
                 "pagu": item.pagu,
+                "is_active": item.is_active,
                 "revision_label": format_rkas_revision(item.revision),
             }
             for item in result.scalars().all()
@@ -4291,11 +4301,15 @@ async def get_rkas_items(
             "budget_id": context.budget_id,
             "revision": context.revision,
             "pagu": context.pagu,
+            "is_active": context.is_active,
             "revision_label": format_rkas_revision(context.revision),
         },
         "data": [
             {
                 "item_id": item.item_id,
+                "id_barang": item.id_barang or "",
+                "annual_volume": item.annual_volume,
+                "annual_amount": item.annual_amount,
                 "activity_code": item.activity_code,
                 "activity_name": item.activity_name,
                 "account_code": item.account_code,
@@ -4602,6 +4616,7 @@ async def save_draft_rkas_items(
         reference = references[draft_item.master_barang_arkas_id]
         unit = draft_item.unit.strip() or str(reference.satuan or "").strip()
         duplicate_key = (
+            draft_item.is_bku_remainder,
             draft_item.activity_name.strip().lower(),
             draft_item.explanation.strip().lower(),
             (

@@ -35,7 +35,14 @@ const schema = {
     "details",
   ],
   rapbs_periode: ["id_rapbs_periode", "id_rapbs", "satuan"],
-  rapbs: ["id_rapbs", "id_anggaran", "id_ref_kode", "kode_rekening", "uraian"],
+  rapbs: [
+    "id_rapbs",
+    "id_anggaran",
+    "id_ref_kode",
+    "kode_rekening",
+    "uraian",
+    "id_barang",
+  ],
   anggaran: [
     "id_anggaran",
     "tahun_anggaran",
@@ -87,9 +94,32 @@ test("reads stable item identity and last-update time for ARKAS transactions", (
 
   const { sql, parameters } = db.queries[0];
   assert.match(sql, /r\."id_rapbs" AS "arkasItemId"/);
+  assert.match(sql, /r\."id_barang" AS "idBarang"/);
   assert.match(
     sql,
     /MAX\(COALESCE\(ku\."last_update", ku\."create_date"\)\) AS "sourceUpdatedAt"/,
   );
   assert.deepEqual(parameters, [2026, "fund-1", "budget-1"]);
+});
+
+test("reads BPU transactions from all approved revisions within the fiscal year", () => {
+  const db = createSchemaDb();
+  buildQuery(db, {
+    fiscalYear: 2026,
+    sourceFundId: "fund-1",
+    includeAllRevisions: true,
+  });
+
+  const { sql, parameters } = db.queries[0];
+  assert.match(sql, /a\."is_approve" = 1 OR a\."is_aktif" = 1/);
+  assert.doesNotMatch(sql, /MAX\(ar\."is_revisi"\)/);
+  assert.match(sql, /date\(ku\."tanggal_transaksi"\) >= date\(\?\)/);
+  assert.match(sql, /date\(ku\."tanggal_transaksi"\) <= date\(\?\)/);
+  assert.match(sql, /r\."id_barang"/);
+  assert.deepEqual(parameters, [
+    2026,
+    "fund-1",
+    "2026-01-01",
+    "2026-12-31",
+  ]);
 });

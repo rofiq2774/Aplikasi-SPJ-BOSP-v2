@@ -990,6 +990,7 @@ ipcMain.handle("read-arkas-contexts", async (event, options) => {
   const result = await readArkasContexts(
     databasePath,
     options && options.includeUnapproved === true,
+    options && options.includeAllRevisions === true,
   );
   saveArkasDatabasePath(databasePath);
   return {

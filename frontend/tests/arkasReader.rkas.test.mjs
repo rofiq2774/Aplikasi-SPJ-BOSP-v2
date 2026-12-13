@@ -69,6 +69,9 @@ test("maps ARKAS budget period ids to calendar months", () => {
   const items = mapArkasBudgetRows([
     {
       itemId: 20,
+      idBarang: "barang-20",
+      annualVolume: 3,
+      annualAmount: 250000,
       activityCode: "02.01",
       activityName: "Kegiatan",
       accountCode: "5.1.02",
@@ -103,6 +106,9 @@ test("maps ARKAS budget period ids to calendar months", () => {
     ],
   );
   assert.equal(items[0].item_id, "20");
+  assert.equal(items[0].id_barang, "barang-20");
+  assert.equal(items[0].annual_volume, 3);
+  assert.equal(items[0].annual_amount, 250000);
   assert.equal(items[0].description, "Alat tulis");
 });
 
@@ -206,8 +212,31 @@ test("includes activated, unapproved budgets in RKAS contexts", () => {
   const query = db.queries[0].sql;
   assert.match(query, /a\."is_aktif"\s*=\s*1/);
   assert.match(query, /a\."jumlah" AS "pagu"/);
+  assert.match(query, /a\."is_aktif" AS "isActive"/);
   assert.doesNotMatch(query, /a\."is_approve"\s*=\s*1/);
   assert.doesNotMatch(query, /ar\."is_approve"\s*=\s*1/);
+});
+
+test("chooses the latest active revision regardless of approval status", () => {
+  const db = createSchemaDb(arkasSchema);
+  buildArkasContextsQuery(db, true);
+
+  const query = db.queries[0].sql;
+  assert.match(query, /a\."is_aktif"\s*=\s*1/);
+  assert.match(query, /a\."is_revisi" = \(\s*SELECT MAX\(ar\."is_revisi"\)/);
+  assert.doesNotMatch(query, /a\."is_approve"\s*=\s*1/);
+  assert.doesNotMatch(query, /ar\."is_approve"\s*=\s*1/);
+});
+
+test("includes approved inactive revisions in RKAS history contexts", () => {
+  const db = createSchemaDb(arkasSchema);
+  buildArkasContextsQuery(db, true, true);
+
+  const query = db.queries[0].sql;
+  assert.match(query, /a\."is_approve" = 1 OR a\."is_aktif" = 1/);
+  assert.match(query, /a\."is_aktif" AS "isActive"/);
+  assert.doesNotMatch(query, /a\."is_revisi" =/);
+  assert.doesNotMatch(query, /MAX\(ar\."is_revisi"\)/);
 });
 
 test("keeps unapproved budgets out of the regular ARKAS context list", () => {

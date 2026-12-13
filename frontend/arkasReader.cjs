@@ -269,6 +269,7 @@ function buildQuery(db, filters) {
     'rsd."nama_sumber_dana" AS "sourceFundName"',
     'a."id_anggaran" AS "budgetId"',
     'rr."kode_rekening" AS "kodeRekening"',
+    selectColumn("r", "id_barang", "idBarang", rapbsColumns),
     selectColumn("ku", "uraian", "uraian", kasColumns),
     'SUM(ku."volume") AS "volume"',
     'rp."satuan" AS "satuan"',
@@ -308,24 +309,30 @@ function buildQuery(db, filters) {
     'rr."kode_rekening"',
     'ku."uraian"',
     'rp."satuan"',
+    ...(rapbsColumns.has("id_barang") ? ['r."id_barang"'] : []),
   ];
 
+  const revisionPredicates = filters.includeAllRevisions
+    ? ['(a."is_approve" = 1 OR a."is_aktif" = 1)']
+    : [
+        'a."is_approve" = 1',
+        'a."is_aktif" = 1',
+        `a."is_revisi" = (
+          SELECT MAX(ar."is_revisi") FROM "anggaran" ar
+           WHERE ar."tahun_anggaran" = a."tahun_anggaran"
+             AND ar."id_ref_sumber_dana" = a."id_ref_sumber_dana"
+             AND ar."soft_delete" = 0
+             AND ar."is_approve" = 1
+             AND ar."is_aktif" = 1
+        )`,
+      ];
   const predicates = [
     "ku.\"soft_delete\" = 0",
     "kun.\"soft_delete\" = 0",
     "ku.\"id_ref_bku\" IN (4, 24, 15, 35)",
     "upper(trim(kun.\"no_bukti\")) LIKE 'BPU%'",
     'a."soft_delete" = 0',
-    'a."is_approve" = 1',
-    'a."is_aktif" = 1',
-    `a."is_revisi" = (
-      SELECT MAX(ar."is_revisi") FROM "anggaran" ar
-       WHERE ar."tahun_anggaran" = a."tahun_anggaran"
-         AND ar."id_ref_sumber_dana" = a."id_ref_sumber_dana"
-         AND ar."soft_delete" = 0
-         AND ar."is_approve" = 1
-         AND ar."is_aktif" = 1
-    )`,
+    ...revisionPredicates,
     'ku."id_anggaran" = a."id_anggaran"',
   ];
   const parameters = [];
@@ -340,6 +347,12 @@ function buildQuery(db, filters) {
   if (filters.budgetId) {
     predicates.push('a."id_anggaran" = ?');
     parameters.push(filters.budgetId);
+  }
+  if (filters.includeAllRevisions && filters.fiscalYear != null) {
+    predicates.push('date(ku."tanggal_transaksi") >= date(?)');
+    parameters.push(`${filters.fiscalYear}-01-01`);
+    predicates.push('date(ku."tanggal_transaksi") <= date(?)');
+    parameters.push(`${filters.fiscalYear}-12-31`);
   }
 
   return db.query(
@@ -514,6 +527,9 @@ function buildRkasBudgetQuery(db, filters) {
 
   return db.query(
     `SELECT r."id_rapbs" AS "itemId",
+            ${selectColumn("r", "id_barang", "idBarang", rapbsColumns)},
+            ${selectColumn("r", "volume", "annualVolume", rapbsColumns)},
+            ${selectColumn("r", "jumlah", "annualAmount", rapbsColumns)},
             ${activityCode} AS "activityCode",
             trim(COALESCE(rk."uraian_kode", '')) AS "activityName",
             trim(r."kode_rekening") AS "accountCode",
@@ -554,6 +570,11 @@ function mapArkasBudgetRows(rows) {
     }
     const item = {
       item_id: String(row.itemId ?? ""),
+      id_barang: String(row.idBarang ?? "").trim(),
+      annual_volume:
+        row.annualVolume == null ? null : toAmount(row.annualVolume),
+      annual_amount:
+        row.annualAmount == null ? null : toAmount(row.annualAmount),
       activity_code: String(row.activityCode || "").trim(),
       activity_name: String(row.activityName || "").trim(),
       account_code: String(row.accountCode || "").trim(),
@@ -830,10 +851,14 @@ function normalizeFilters(value) {
       (!Number.isInteger(fiscalYear) || fiscalYear < 2000 || fiscalYear > 9999)) {
     throw new Error("Tahun anggaran ARKAS tidak valid.");
   }
+  const includeAllRevisions =
+    filters.includeAllRevisions === true ||
+    filters.include_all_revisions === true;
   return {
     fiscalYear,
     sourceFundId: String(filters.sourceFundId ?? filters.source_fund_id ?? "").trim(),
     budgetId: String(filters.budgetId ?? filters.budget_id ?? "").trim(),
+    ...(includeAllRevisions ? { includeAllRevisions: true } : {}),
   };
 }
 
@@ -859,6 +884,7 @@ async function readArkasTransactions(
       return {
         no_bukti: String(row.noBukti || "").trim(),
         arkas_item_id: String(row.arkasItemId ?? "").trim(),
+        id_barang: String(row.idBarang ?? "").trim(),
         source_updated_at: String(row.sourceUpdatedAt || ""),
         tanggal: formatDate(row.tanggalTransaksi),
         kode_kegiatan: String(row.kodeKegiatan ?? ""),
@@ -942,7 +968,11 @@ function buildArkasActivityContextsQuery(db) {
   return buildArkasContextsQuery(db, true);
 }
 
-function buildArkasContextsQuery(db, includeUnapproved = false) {
+function buildArkasContextsQuery(
+  db,
+  includeUnapproved = false,
+  includeAllRevisions = false,
+) {
   const anggaranColumns = getTableColumns(db, "anggaran");
   requireColumns("anggaran", anggaranColumns, [
     "id_anggaran",
@@ -959,19 +989,9 @@ function buildArkasContextsQuery(db, includeUnapproved = false) {
     "id_ref_sumber_dana",
     "nama_sumber_dana",
   ]);
-  return db.query(
-    `SELECT a."tahun_anggaran" AS "fiscalYear",
-            a."id_ref_sumber_dana" AS "sourceFundId",
-            rsd."nama_sumber_dana" AS "sourceFundName",
-            a."id_anggaran" AS "budgetId",
-            a."is_revisi" AS "revision",
-            a."jumlah" AS "pagu",
-            a."is_approve" AS "isApproved"
-       FROM "anggaran" a
-       INNER JOIN "ref_sumber_dana" rsd
-         ON rsd."id_ref_sumber_dana" = a."id_ref_sumber_dana"
-      WHERE a."soft_delete" = 0
-        AND a."is_aktif" = 1
+  const contextFilters = includeAllRevisions
+    ? `AND (a."is_approve" = 1 OR a."is_aktif" = 1)`
+    : `AND a."is_aktif" = 1
         ${includeUnapproved ? "" : 'AND a."is_approve" = 1'}
         AND a."is_revisi" = (
           SELECT MAX(ar."is_revisi") FROM "anggaran" ar
@@ -980,7 +1000,21 @@ function buildArkasContextsQuery(db, includeUnapproved = false) {
              AND ar."soft_delete" = 0
              AND ar."is_aktif" = 1
              ${includeUnapproved ? "" : 'AND ar."is_approve" = 1'}
-        )
+        )`;
+  return db.query(
+    `SELECT a."tahun_anggaran" AS "fiscalYear",
+            a."id_ref_sumber_dana" AS "sourceFundId",
+            rsd."nama_sumber_dana" AS "sourceFundName",
+            a."id_anggaran" AS "budgetId",
+            a."is_revisi" AS "revision",
+            a."jumlah" AS "pagu",
+            a."is_aktif" AS "isActive",
+            a."is_approve" AS "isApproved"
+       FROM "anggaran" a
+       INNER JOIN "ref_sumber_dana" rsd
+         ON rsd."id_ref_sumber_dana" = a."id_ref_sumber_dana"
+      WHERE a."soft_delete" = 0
+        ${contextFilters}
       ORDER BY a."tahun_anggaran" DESC,
                rsd."nama_sumber_dana",
                a."id_anggaran"`,
@@ -1141,7 +1175,11 @@ async function readArkasActivityContexts(databasePath) {
   }
 }
 
-async function readArkasContexts(databasePath, includeUnapproved = false) {
+async function readArkasContexts(
+  databasePath,
+  includeUnapproved = false,
+  includeAllRevisions = false,
+) {
   const sqlite = await (sqliteInitialization ||= initSQLite());
   const module = sqlite.getModule();
   const virtualPath = `/arkas-contexts-${randomUUID()}.db`;
@@ -1150,7 +1188,11 @@ async function readArkasContexts(databasePath, includeUnapproved = false) {
   try {
     module.FS.writeFile(virtualPath, fs.readFileSync(databasePath));
     db = openDatabase(sqlite, virtualPath, encrypted);
-    const rows = buildArkasContextsQuery(db, includeUnapproved);
+    const rows = buildArkasContextsQuery(
+      db,
+      includeUnapproved,
+      includeAllRevisions,
+    );
     const contexts = rows.map((row) => ({
       fiscal_year: Number(row.fiscalYear),
       source_fund_id: String(row.sourceFundId ?? ""),
@@ -1159,6 +1201,7 @@ async function readArkasContexts(databasePath, includeUnapproved = false) {
       budget_name: "",
       revision: Number(row.revision || 0),
       pagu: toAmount(row.pagu),
+      is_active: Number(row.isActive) === 1,
     }));
     return {
       contexts,

@@ -162,6 +162,24 @@ test("matches the same catalog item when its ARKAS row ID changed", () => {
   assert.equal(realized.unit_price, 150);
 });
 
+test("maps BNU receipts as BKU realizations", () => {
+  const mapped = applyBkuRealizationsToRkasItems(
+    [budgetItem],
+    [
+      bkuTransaction({
+        no_bukti: "BNU01",
+        volume: 11,
+        pengeluaran: 1100,
+      }),
+    ],
+    { fiscalYear: 2026, sourceFundId: "fund-1", budgetId: "budget-active" },
+  );
+
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].has_bku_realization, true);
+  assert.deepEqual(mapped[0].monthly_volumes, [0, 0, 11, ...Array(9).fill(0)]);
+});
+
 test("keeps all lines from the newest BKU revision without false remainder", () => {
   const julyBudgetItem = {
     ...budgetItem,

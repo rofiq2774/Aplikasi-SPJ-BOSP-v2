@@ -267,6 +267,7 @@ class DraftRkasItem(Base):
     master_barang_arkas_id = Column(
         Integer, ForeignKey("master_barang_arkas.id", ondelete="RESTRICT"), nullable=False
     )
+    source_item_id = Column(String, nullable=True)
     activity_code = Column(String, nullable=False, default="")
     activity_name = Column(String, nullable=False, default="")
     nama_barang_custom = Column(Text, nullable=False, default="")
@@ -274,6 +275,7 @@ class DraftRkasItem(Base):
     explanation = Column(Text, nullable=False, default="")
     monthly_volumes = Column(JSON, nullable=False, default=list)
     unit_price = Column(Float, nullable=True)
+    is_removed = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

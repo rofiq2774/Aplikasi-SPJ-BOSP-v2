@@ -18,6 +18,23 @@ import {
   groupRkasContexts,
   latestActiveRkasContexts,
 } from "./rkasContexts.mjs";
+import {
+  appendMissingDraftRkasBaseItems,
+  clearLegacyDraftRkasSourceExplanation,
+  draftRkasDuplicateKey,
+  draftRkasSourceItemKey,
+  findDraftRkasBaseItemBySourceId,
+  hasDraftRkasDuplicate,
+  hasDraftRkasPriceChange,
+  reconcileDeletedDraftRkasItemsAfterSync,
+} from "./rkasDraftItems.mjs";
+import {
+  draftRkasFilterKey,
+  filterDraftRkasItems,
+  getDraftRkasColumnValue,
+  getDraftRkasMenuPosition,
+  sortDraftRkasItems,
+} from "./rkasTable.mjs";
 
 // ===================== BACKEND BASE URL (child_process) =====================
 // Backend TIDAK lagi dilayani oleh "servis localhost" statis (port 8000).
@@ -353,6 +370,20 @@ const DRAFT_RKAS_MONTHS = [
 ];
 const DRAFT_RKAS_COLUMN_WIDTHS_KEY = "draft-rkas-column-widths-v1";
 const DRAFT_RKAS_FROZEN_COLUMNS_KEY = "draft-rkas-frozen-columns-v1";
+const DRAFT_RKAS_HIDDEN_COLUMNS_KEY = "draft-rkas-hidden-columns-v1";
+const DRAFT_RKAS_SORT_KEY = "draft-rkas-sort-v1";
+const DRAFT_RKAS_FILTERS_KEY = "draft-rkas-filters-v1";
+const DRAFT_RKAS_COLUMN_LABELS = [
+  "Nama Kegiatan",
+  "Penjelasan Kegiatan",
+  "Kode Rekening",
+  "Nama Barang/Jasa",
+  ...DRAFT_RKAS_MONTHS.map((month) => `Volume ${month}`),
+  "Satuan",
+  "Harga Satuan",
+  "Harga",
+  "Aksi",
+];
 const DRAFT_RKAS_DEFAULT_COLUMN_WIDTHS = [
   245,
   240,
@@ -918,7 +949,7 @@ function chooseArkasSyncMode(context, transactionCount, taxCount, sourceName) {
     const message = document.createElement("p");
     message.className = "ui-dialog-message";
     message.textContent =
-      `Sumber: ${sourceName}. Ditemukan ${transactionCount} baris BPU dan ` +
+      `Sumber: ${sourceName}. Ditemukan ${transactionCount} baris BPU/BNU dan ` +
       `${taxCount} baris pajak ` +
       `untuk ${scopeLabel(context)}. Sinkron hanya memengaruhi tahun, ` +
       "sumber dana, dan anggaran yang dipilih; data di luar lingkup tetap aman. ";
@@ -1138,7 +1169,7 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
     if (!imported.transactions?.length && !importedTaxes.taxes?.length) {
       showToast(
         "Warning!",
-        `Tidak ditemukan transaksi BPU atau data pajak untuk ${scopeLabel(context)}.`,
+        `Tidak ditemukan transaksi BPU/BNU atau data pajak untuk ${scopeLabel(context)}.`,
       );
       return;
     }
@@ -1809,9 +1840,13 @@ async function loadDraftRkas() {
       draftRkasDirty &&
       previousContext &&
       selectedValue !== scopeFilterValue(previousContext) &&
-      !window.confirm(
+      !(await UI.confirm(
         "Perubahan Draft RKAS belum disimpan. Ganti anggaran dan buang perubahan?",
-      )
+        {
+          title: "Ganti Anggaran RKAS",
+          okText: "Ya, Lanjutkan",
+        },
+      ))
     ) {
       contextSelect.value = scopeFilterValue(previousContext);
       return;
@@ -2067,17 +2102,63 @@ async function loadDraftRkas() {
         item.unit_price === null || item.unit_price === undefined
           ? null
           : Number(item.unit_price),
+      is_removed: Boolean(item.is_removed),
     }));
     if (savedDraftRows.length) {
-      const reconciled = reconcileDraftRkasBkuRows(savedDraftRows);
-      draftRkasItems = reconciled.items;
-      draftRkasDirty = reconciled.changed;
+      const reconciledRemoved = draftResult.source_synced_after_draft
+        ? reconcileDeletedDraftRkasItemsAfterSync(
+            savedDraftRows,
+            findDraftRkasBaseItem,
+          )
+        : {
+            items: savedDraftRows,
+            reactivatedCount: 0,
+            removedCount: 0,
+          };
+      const reconciled = reconcileDraftRkasBkuRows(
+        reconciledRemoved.items,
+      );
+      const merged = appendMissingDraftRkasBaseItems(
+        reconciled.items,
+        draftRkasBaseItems,
+        findDraftRkasBaseItem,
+        createDraftRkasItemsFromBaseItems,
+      );
+      draftRkasItems = merged.items;
+      draftRkasDirty =
+        reconciledRemoved.reactivatedCount > 0 ||
+        reconciledRemoved.removedCount > 0 ||
+        reconciled.changed ||
+        merged.addedCount > 0;
     } else {
       draftRkasItems = createDraftRkasItemsFromBaseItems();
       draftRkasDirty = false;
     }
     for (const item of draftRkasItems) {
-      item._base_item = item._base_item || findDraftRkasBaseItem(item);
+      const base = item._base_item || findDraftRkasBaseItem(item);
+      if (base) {
+        const reference = findDraftRkasReferenceForBaseItem(base);
+        item._base_item = base;
+        if (reference) {
+          item.master_barang_arkas_id = reference.id;
+          item.id_barang = reference.id_barang || "";
+          item.kode_rekening =
+            base.account_code || reference.kode_rekening || "";
+          item.nama_barang =
+            reference.nama_barang || reference.nama_barang_custom || "";
+          item.harga_terendah = reference.harga_terendah ?? null;
+          item.harga_tertinggi = reference.harga_tertinggi ?? null;
+        }
+        item.source_item_id = base.item_id;
+        const explanation = clearLegacyDraftRkasSourceExplanation(
+          item.explanation,
+          base.source_description,
+        );
+        if (explanation !== item.explanation) {
+          item.explanation = explanation;
+          draftRkasDirty = true;
+        }
+      }
     }
     draftRkasLoadedContextKey = selectedValue;
     renderDraftRkas();
@@ -2103,10 +2184,7 @@ function aggregateDraftRkasBaseItems(rows) {
   const grouped = new Map();
   for (const row of rows || []) {
     const itemId = String(row.item_id || "").trim();
-    const fallbackKey = [row.activity_code, row.account_code, row.description]
-      .map(normalizeDraftRkasCompareValue)
-      .join("|");
-    const key = itemId ? `id:${itemId}` : `row:${fallbackKey}`;
+    const key = draftRkasSourceItemKey(row);
     let item = grouped.get(key);
     if (!item) {
       item = {
@@ -2115,7 +2193,7 @@ function aggregateDraftRkasBaseItems(rows) {
         activity_name: row.activity_name || "",
         account_code: row.account_code || "",
         account_name: row.account_name || "",
-        description: row.description || "",
+        source_description: row.description || "",
         id_barang: row.id_barang || "",
         annual_volume:
           row.annual_volume == null ? null : Number(row.annual_volume),
@@ -2143,10 +2221,9 @@ function draftRkasEffectiveName(item) {
 
 function findDraftRkasReferenceForBaseItem(baseItem) {
   if (!baseItem) return null;
-  const name = normalizeDraftRkasCompareValue(baseItem.description);
   const accountCode = normalizeDraftRkasCompareValue(baseItem.account_code);
   const itemId = normalizeDraftRkasCompareValue(baseItem.id_barang);
-  const referenceById = itemId
+  return itemId
     ? masterBarangArkas.find(
         (reference) =>
           normalizeDraftRkasCompareValue(reference.id_barang) === itemId &&
@@ -2155,34 +2232,6 @@ function findDraftRkasReferenceForBaseItem(baseItem) {
               accountCode),
       )
     : null;
-
-  return (
-    referenceById ||
-    masterBarangArkas.find((reference) => {
-      const referenceName = normalizeDraftRkasCompareValue(
-        reference.nama_barang || reference.nama_barang_custom,
-      );
-      const referenceAccount = normalizeDraftRkasCompareValue(
-        reference.kode_rekening,
-      );
-      return (
-        name &&
-        referenceName === name &&
-        (!accountCode || !referenceAccount || accountCode === referenceAccount)
-      );
-    }) ||
-    masterBarangArkas.find((reference) => {
-      const referenceName = normalizeDraftRkasCompareValue(
-        reference.nama_barang,
-      );
-      return (
-        name &&
-        referenceName &&
-        (referenceName.includes(name) || name.includes(referenceName))
-      );
-    }) ||
-    null
-  );
 }
 
 function createDraftRkasItemsFromBaseItems(baseItems = draftRkasBaseItems) {
@@ -2190,16 +2239,18 @@ function createDraftRkasItemsFromBaseItems(baseItems = draftRkasBaseItems) {
     const reference = findDraftRkasReferenceForBaseItem(base);
     return {
       master_barang_arkas_id: reference?.id ?? null,
+      source_item_id: base.item_id,
       id_barang: reference?.id_barang || "",
       kode_rekening: base.account_code || reference?.kode_rekening || "",
-      nama_barang: base.description || reference?.nama_barang || "",
+      nama_barang:
+        reference?.nama_barang || reference?.nama_barang_custom || "",
       nama_barang_custom: "",
       satuan: base.unit || reference?.satuan || "",
       harga_terendah: reference?.harga_terendah ?? null,
       harga_tertinggi: reference?.harga_tertinggi ?? null,
       activity_code: base.activity_code,
       activity_name: base.activity_name,
-      explanation: base.description,
+      explanation: "",
       monthly_volumes: [...base.monthly_volumes],
       unit_price: base.unit_price,
       has_bku_realization: Boolean(base.has_bku_realization),
@@ -2218,7 +2269,9 @@ function draftRkasBkuIdentity(item) {
     item.activity_code || item.kode_kegiatan || draftRkasActivityCode(item),
   );
   const itemName = normalizeDraftRkasCompareValue(
-    item.description || item.nama_barang_custom || item.nama_barang,
+    item.nama_barang_custom ||
+      item.nama_barang ||
+      findDraftRkasReferenceForBaseItem(item)?.nama_barang,
   );
   return JSON.stringify(
     itemId
@@ -2375,6 +2428,11 @@ function reconcileDraftRkasBkuRows(savedRows) {
 
 function findDraftRkasBaseItem(item) {
   if (!item || !draftRkasBaseItems.length) return null;
+  const sourceBase = findDraftRkasBaseItemBySourceId(
+    item,
+    draftRkasBaseItems,
+  );
+  if (sourceBase) return sourceBase;
   if (item._base_item && draftRkasBaseItems.includes(item._base_item)) {
     return item._base_item;
   }
@@ -2397,7 +2455,6 @@ function findDraftRkasBaseItem(item) {
     if (idMatches.length === 1) return idMatches[0];
     const priceMatches = idMatches.filter(
       (base) =>
-        (base.has_bku_realization || base.has_bku_remainder) &&
         normalizeDraftRkasNumber(item.unit_price) ===
           normalizeDraftRkasNumber(base.unit_price),
     );
@@ -2413,11 +2470,15 @@ function findDraftRkasBaseItem(item) {
 
   let best = null;
   let bestScore = 0;
+  let bestScoreCount = 0;
   for (const base of draftRkasBaseItems) {
     const baseActivityCode = normalizeDraftRkasCompareValue(base.activity_code);
     const baseActivityName = normalizeDraftRkasCompareValue(base.activity_name);
     const baseAccountCode = normalizeDraftRkasCompareValue(base.account_code);
-    const baseName = normalizeDraftRkasCompareValue(base.description);
+    const baseReference = findDraftRkasReferenceForBaseItem(base);
+    const baseName = normalizeDraftRkasCompareValue(
+      baseReference?.nama_barang || baseReference?.nama_barang_custom,
+    );
     let score = 0;
     if (activityCode && activityCode === baseActivityCode) score += 8;
     if (activityName && activityName === baseActivityName) score += 8;
@@ -2432,16 +2493,19 @@ function findDraftRkasBaseItem(item) {
     if (score > bestScore) {
       best = base;
       bestScore = score;
+      bestScoreCount = 1;
+    } else if (score === bestScore && score > 0) {
+      bestScoreCount += 1;
     }
   }
-  return bestScore >= 22 ? best : null;
+  return bestScore >= 22 && bestScoreCount === 1 ? best : null;
 }
 
 function getDraftRkasChangeStatus(item) {
   if (!item) return { type: "unchanged" };
   const base = item._base_item || findDraftRkasBaseItem(item);
+  if (item._removed || item.is_removed) return { type: "removed", base };
   if (!base) return { type: "new" };
-  if (item._removed) return { type: "removed", base };
   const draftVolumeValues = (item.monthly_volumes || []).map(
     (volume) => Number(volume) || 0,
   );
@@ -2467,21 +2531,22 @@ function getDraftRkasChangeStatus(item) {
       normalizeDraftRkasCompareValue(base.activity_code) ||
     normalizeDraftRkasCompareValue(item.activity_name) !==
       normalizeDraftRkasCompareValue(base.activity_name);
-  status.explanation =
-    normalizeDraftRkasCompareValue(item.explanation) !==
-    normalizeDraftRkasCompareValue(base.description);
   status.account =
     normalizeDraftRkasCompareValue(item.kode_rekening) !==
     normalizeDraftRkasCompareValue(base.account_code);
+  const baseReference = findDraftRkasReferenceForBaseItem(base);
+  const baseItemName = normalizeDraftRkasCompareValue(
+    baseReference?.nama_barang || baseReference?.nama_barang_custom,
+  );
   status.item =
+    Boolean(baseItemName) &&
     normalizeDraftRkasCompareValue(draftRkasEffectiveName(item)) !==
-    normalizeDraftRkasCompareValue(base.description);
+      baseItemName;
   status.unit =
     normalizeDraftRkasCompareValue(item.satuan) !==
     normalizeDraftRkasCompareValue(base.unit);
   status.price =
-    normalizeDraftRkasNumber(item.unit_price) !==
-    normalizeDraftRkasNumber(base.unit_price);
+    hasDraftRkasPriceChange(item.unit_price, base.unit_price);
   status.months = base.monthly_volumes.map((baseVolume, monthIndex) => {
     const draftVolume = Number(item.monthly_volumes?.[monthIndex]) || 0;
     if (baseVolume > 0 && draftVolume === 0) return "removed";
@@ -3999,6 +4064,8 @@ function selectDraftRkasBarangFromElement(option) {
   const candidate = {
     ...item,
     master_barang_arkas_id: reference.id,
+    source_item_id: null,
+    _base_item: null,
     id_barang: reference.id_barang || "",
     kode_rekening: reference.kode_rekening || "",
     nama_barang: reference.nama_barang || "",
@@ -4010,11 +4077,16 @@ function selectDraftRkasBarangFromElement(option) {
   if (isDraftRkasDuplicate(candidate, itemIndex)) {
     showToast(
       "Warning!",
-      "Baris Draft RKAS dengan nama kegiatan, penjelasan, barang, satuan, dan harga satuan yang sama sudah ada.",
+      "Baris Draft RKAS dengan nama kegiatan, barang, satuan, dan harga satuan yang sama sudah ada.",
     );
     return;
   }
   Object.assign(item, candidate);
+  const sourceBase = findDraftRkasBaseItem(item);
+  if (sourceBase) {
+    item._base_item = sourceBase;
+    item.source_item_id = sourceBase.item_id;
+  }
   delete item.is_new;
   draftRkasDirty = true;
   closeDraftRkasBarangPicker();
@@ -4026,6 +4098,7 @@ function selectDraftRkasBarangFromElement(option) {
   const itemName = String(item.nama_barang || "");
   const explanation = row.querySelector(".draft-rkas-explanation");
   if (explanation) {
+    explanation.value = item.explanation || "";
     explanation.setAttribute("aria-label", `Penjelasan kegiatan ${itemName}`);
   }
   row.querySelectorAll(".draft-rkas-volume").forEach((input, monthIndex) => {
@@ -4059,95 +4132,19 @@ function closeDraftRkasBarangPicker() {
   draftRkasBarangPickerActiveIndex = -1;
 }
 
-function draftRkasDuplicateKey(item) {
-  const normalize = (value) =>
-    String(value ?? "")
-      .trim()
-      .toLowerCase();
-  const price =
-    item.unit_price === null ||
-    item.unit_price === undefined ||
-    item.unit_price === ""
-      ? null
-      : Number(item.unit_price);
-  return JSON.stringify([
-    Boolean(item.has_bku_remainder),
-    normalize(item.activity_name),
-    normalize(item.explanation),
-    normalize(item.nama_barang_custom) || normalize(item.nama_barang),
-    normalize(item.satuan),
-    price,
-  ]);
-}
-
-function isDraftRkasDuplicate(candidate, excludedIndex = -1) {
-  const key = draftRkasDuplicateKey(candidate);
-  return draftRkasItems.some(
-    (item, index) =>
-      index !== excludedIndex &&
-      item.master_barang_arkas_id != null &&
-      draftRkasDuplicateKey(item) === key,
+function isDraftRkasRemovedItem(item) {
+  return (
+    Boolean(item?._removed || item?.is_removed) ||
+    getDraftRkasChangeStatus(item).type === "removed"
   );
 }
 
-function reindexDraftRkasRows(body) {
-  body.querySelectorAll("[data-draft-rkas-row]").forEach((row, itemIndex) => {
-    row.dataset.draftRkasRow = String(itemIndex);
-    row
-      .querySelector(".draft-rkas-activity-input")
-      ?.setAttribute(
-        "onchange",
-        `updateDraftRkasActivityInput(${itemIndex},this)`,
-      );
-    row
-      .querySelector(".draft-rkas-explanation")
-      ?.setAttribute(
-        "oninput",
-        `updateDraftRkasText(${itemIndex},'explanation',this.value)`,
-      );
-    row
-      .querySelector(".draft-rkas-barang-input")
-      ?.setAttribute(
-        "onchange",
-        `selectDraftRkasBarangFromInput(${itemIndex},this)`,
-      );
-    row.querySelectorAll(".draft-rkas-suggestion-input").forEach((input) => {
-      input.dataset.itemIndex = String(itemIndex);
-    });
-    row
-      .querySelector(".draft-rkas-unit-input")
-      ?.setAttribute("onchange", `updateDraftRkasUnit(${itemIndex},this)`);
-    row.querySelectorAll(".draft-rkas-volume").forEach((input, monthIndex) => {
-      input.setAttribute(
-        "oninput",
-        `updateDraftRkasVolume(${itemIndex},${monthIndex},this.value)`,
-      );
-    });
-    const priceInput = row.querySelector(".draft-rkas-price");
-    if (priceInput) {
-      priceInput.id = `draft-rkas-price-${itemIndex}`;
-      priceInput.setAttribute(
-        "aria-describedby",
-        `draft-rkas-price-error-${itemIndex}`,
-      );
-      priceInput.setAttribute(
-        "oninput",
-        `updateDraftRkasUnitPrice(${itemIndex},this)`,
-      );
-    }
-    const priceError = row.querySelector(".draft-rkas-price-error");
-    if (priceError) {
-      priceError.id = `draft-rkas-price-error-${itemIndex}`;
-    }
-    const amount = row.querySelector(".draft-rkas-amount");
-    if (amount) amount.id = `draft-rkas-amount-${itemIndex}`;
-    row
-      .querySelector(".draft-rkas-action .draft-rkas-duplicate")
-      ?.setAttribute("onclick", `duplicateDraftRkasItem(${itemIndex})`);
-    row
-      .querySelector(".draft-rkas-action .draft-rkas-remove")
-      ?.setAttribute("onclick", `removeDraftRkasItem(${itemIndex})`);
-  });
+function isDraftRkasDuplicate(candidate, excludedIndex = -1) {
+  return hasDraftRkasDuplicate(
+    draftRkasItems.filter((_, index) => index !== excludedIndex),
+    candidate,
+    isDraftRkasRemovedItem,
+  );
 }
 
 function duplicateDraftRkasItem(itemIndex) {
@@ -4158,8 +4155,7 @@ function duplicateDraftRkasItem(itemIndex) {
     return;
   }
   const row = document.querySelector(`[data-draft-rkas-row="${itemIndex}"]`);
-  const body = row?.parentElement;
-  if (!row || !body) return;
+  if (!row) return;
 
   closeDraftRkasActivityPicker();
   closeDraftRkasBarangPicker();
@@ -4182,17 +4178,9 @@ function duplicateDraftRkasItem(itemIndex) {
   };
   draftRkasItems.splice(itemIndex + 1, 0, duplicate);
   draftRkasDirty = true;
-  body.querySelector(".draft-rkas-empty-row")?.remove();
-  row.insertAdjacentHTML(
-    "afterend",
-    draftRkasRowHtml(duplicate, itemIndex + 1),
-  );
-  reindexDraftRkasRows(body);
-  applyDraftRkasSearch();
-  updateDraftRkasSaveButton();
-  updateDraftRkasTotals();
+  renderDraftRkas();
 
-  const duplicateRow = body.querySelector(
+  const duplicateRow = document.querySelector(
     `[data-draft-rkas-row="${itemIndex + 1}"] .draft-rkas-barang-input`,
   );
   duplicateRow?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -4205,46 +4193,34 @@ function removeDraftRkasItem(itemIndex) {
   closeDraftRkasBarangPicker();
   closeDraftRkasSuggestionPopover();
   const row = document.querySelector(`[data-draft-rkas-row="${itemIndex}"]`);
-  const body = row?.parentElement;
+  if (!row) return;
   const item = draftRkasItems[itemIndex];
   const base = item._base_item || findDraftRkasBaseItem(item);
   if (base) {
+    const reference = findDraftRkasReferenceForBaseItem(base);
     item._removed = true;
     item._base_item = base;
+    item.source_item_id = base.item_id;
+    item.master_barang_arkas_id = reference?.id ?? item.master_barang_arkas_id;
+    item.id_barang = reference?.id_barang || item.id_barang;
     item.activity_code = base.activity_code;
     item.activity_name = base.activity_name;
     item.kode_rekening = base.account_code;
-    item.nama_barang = base.description;
+    item.nama_barang =
+      reference?.nama_barang || reference?.nama_barang_custom || item.nama_barang;
     item.nama_barang_custom = "";
-    item.explanation = base.description;
     item.satuan = base.unit;
     item.unit_price = base.unit_price;
     item.monthly_volumes = Array(12).fill(0);
   } else {
     draftRkasItems.splice(itemIndex, 1);
-    row?.remove();
-  }
-  if (body) {
-    if (base) {
-      row.outerHTML = draftRkasRowHtml(item, itemIndex);
-    }
-    reindexDraftRkasRows(body);
-    if (!draftRkasItems.length) {
-      body.insertAdjacentHTML(
-        "afterbegin",
-        '<tr class="draft-rkas-empty-row"><td colspan="20" class="draft-rkas-empty">Belum ada baris Draft RKAS.</td></tr>',
-      );
-    }
   }
   draftRkasDirty = true;
-  applyDraftRkasSearch();
-  updateDraftRkasSaveButton();
-  updateDraftRkasTotals();
-  refreshDraftRkasChangeHighlight();
+  renderDraftRkas();
   const focusRow =
-    body?.querySelector(
+    document.querySelector(
       `[data-draft-rkas-row="${Math.min(itemIndex, draftRkasItems.length - 1)}"]`,
-    ) || body?.querySelector(".draft-rkas-add-row");
+    ) || document.querySelector(".draft-rkas-add-row");
   const focusTarget =
     focusRow?.querySelector(
       ".draft-rkas-activity-input, .draft-rkas-barang-input, button",
@@ -4264,9 +4240,19 @@ function applyDraftRkasSearch() {
   const container = document.getElementById("draft-rkas-list");
   if (!container) return;
   const rows = container.querySelectorAll("[data-draft-rkas-row]");
+  const filters = getDraftRkasFilters();
+  const matchingFilterRows = new Set(
+    filterDraftRkasItems(
+      draftRkasItems,
+      filters,
+      draftRkasLineAmount,
+    ).map(({ index }) => index),
+  );
+  const hasActiveFilters = Object.keys(filters).length > 0;
   let visibleRows = 0;
   rows.forEach((row) => {
-    const item = draftRkasItems[Number(row.dataset.draftRkasRow)];
+    const itemIndex = Number(row.dataset.draftRkasRow);
+    const item = draftRkasItems[itemIndex];
     const searchableText = item
       ? [
           item.activity_name,
@@ -4282,13 +4268,17 @@ function applyDraftRkasSearch() {
       : "";
     const matches =
       !draftRkasSearchQuery || searchableText.includes(draftRkasSearchQuery);
-    row.hidden = !item?.is_new && !matches;
-    if (matches && !item?.is_new) visibleRows += 1;
+    const matchesFilters = !hasActiveFilters || matchingFilterRows.has(itemIndex);
+    row.hidden =
+      !matchesFilters || (!item?.is_new && !matches);
+    if (!row.hidden) visibleRows += 1;
   });
   const noResults = document.getElementById("draft-rkas-no-search-results");
   if (noResults) {
     noResults.hidden =
-      !draftRkasSearchQuery || rows.length === 0 || visibleRows > 0;
+      (!draftRkasSearchQuery && !hasActiveFilters) ||
+      rows.length === 0 ||
+      visibleRows > 0;
   }
 }
 
@@ -4554,7 +4544,7 @@ function updateDraftRkasActivityInput(itemIndex, input, activityCode = "") {
   ) {
     showToast(
       "Warning!",
-      "Baris Draft RKAS dengan nama kegiatan, penjelasan, barang, satuan, dan harga satuan yang sama sudah ada.",
+      "Baris Draft RKAS dengan nama kegiatan, barang, satuan, dan harga satuan yang sama sudah ada.",
     );
     input.value = item.activity_name || "";
     return;
@@ -4627,6 +4617,8 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   const candidate = {
     ...item,
     master_barang_arkas_id: reference.id,
+    source_item_id: null,
+    _base_item: null,
     id_barang: reference.id_barang || "",
     kode_rekening: reference.kode_rekening || "",
     nama_barang: reference.nama_barang || "",
@@ -4638,7 +4630,7 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   if (isDraftRkasDuplicate(candidate, itemIndex)) {
     showToast(
       "Warning!",
-      "Baris Draft RKAS dengan nama kegiatan, penjelasan, barang, satuan, dan harga satuan yang sama sudah ada.",
+      "Baris Draft RKAS dengan nama kegiatan, barang, satuan, dan harga satuan yang sama sudah ada.",
     );
     const itemInput = document.querySelector(
       `[data-draft-rkas-row="${itemIndex}"] .draft-rkas-barang-input`,
@@ -4648,6 +4640,11 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   }
 
   Object.assign(item, candidate);
+  const sourceBase = findDraftRkasBaseItem(item);
+  if (sourceBase) {
+    item._base_item = sourceBase;
+    item.source_item_id = sourceBase.item_id;
+  }
   delete item.is_new;
   draftRkasDirty = true;
   const row = document.querySelector(`[data-draft-rkas-row="${itemIndex}"]`);
@@ -4665,6 +4662,7 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   if (unitInput) unitInput.value = item.satuan;
   const explanation = row.querySelector(".draft-rkas-explanation");
   if (explanation) {
+    explanation.value = item.explanation || "";
     explanation.setAttribute("aria-label", `Penjelasan kegiatan ${itemName}`);
   }
   row.querySelectorAll(".draft-rkas-volume").forEach((input, monthIndex) => {
@@ -4741,7 +4739,7 @@ function updateDraftRkasUnit(itemIndex, input) {
   ) {
     showToast(
       "Warning!",
-      "Baris Draft RKAS dengan nama kegiatan, penjelasan, barang, satuan, dan harga satuan yang sama sudah ada.",
+      "Baris Draft RKAS dengan nama kegiatan, barang, satuan, dan harga satuan yang sama sudah ada.",
     );
     input.value = item.satuan || "";
     return;
@@ -4816,9 +4814,6 @@ function draftRkasRowHtml(item, itemIndex) {
     .filter(Boolean)
     .join(" ");
   const activityClass = changeStatus.activity ? "is-draft-rkas-revised" : "";
-  const explanationClass = changeStatus.explanation
-    ? "is-draft-rkas-revised"
-    : "";
   const accountClass = changeStatus.account ? "is-draft-rkas-revised" : "";
   const itemClass = changeStatus.item ? "is-draft-rkas-revised" : "";
   const unitClass = changeStatus.unit ? "is-draft-rkas-revised" : "";
@@ -4850,9 +4845,9 @@ function draftRkasRowHtml(item, itemIndex) {
           ${draftRkasCopyButton(activityName, "nama kegiatan", true)}
         </div>
       </td>
-      <td data-draft-rkas-column="1" class="${explanationClass}"><textarea class="draft-rkas-control draft-rkas-explanation" rows="2"
+      <td data-draft-rkas-column="1"><textarea class="draft-rkas-control draft-rkas-explanation" rows="2"
         aria-label="Penjelasan kegiatan ${escapeSpjFormValue(itemName)}"
-        ${isBkuRealized ? 'readonly aria-readonly="true" title="Nilai berasal dari realisasi BKU."' : `oninput="updateDraftRkasText(${itemIndex},'explanation',this.value)"`}>${escapeSpjFormValue(item.explanation || "")}</textarea></td>
+        oninput="updateDraftRkasText(${itemIndex},'explanation',this.value)">${escapeSpjFormValue(item.explanation || "")}</textarea></td>
       <td data-draft-rkas-column="2" class="draft-rkas-account ${accountClass}">${draftRkasAccountCell(item)}</td>
       <td data-draft-rkas-column="3" class="draft-rkas-item ${itemClass}">${draftRkasItemCell(item, itemIndex)}</td>
       ${DRAFT_RKAS_MONTHS.map((month, monthIndex) => {
@@ -4930,57 +4925,228 @@ function getDraftRkasFrozenColumnCount() {
     : 0;
 }
 
+function getDraftRkasHiddenColumns() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(DRAFT_RKAS_HIDDEN_COLUMNS_KEY) || "[]",
+    );
+    return new Set(
+      Array.isArray(saved)
+        ? saved.filter(
+            (index) =>
+              Number.isInteger(index) &&
+              index >= 0 &&
+              index < DRAFT_RKAS_COLUMN_LABELS.length,
+          )
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function getDraftRkasSortState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DRAFT_RKAS_SORT_KEY) || "null");
+    if (
+      Number.isInteger(saved?.columnIndex) &&
+      saved.columnIndex >= 0 &&
+      saved.columnIndex < DRAFT_RKAS_COLUMN_LABELS.length - 1 &&
+      ["asc", "desc"].includes(saved.direction)
+    ) {
+      return saved;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getDraftRkasFilters() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(DRAFT_RKAS_FILTERS_KEY) || "{}",
+    );
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(
+      Object.entries(saved).filter(
+        ([column, values]) =>
+          Number.isInteger(Number(column)) &&
+          Number(column) >= 0 &&
+          Number(column) < DRAFT_RKAS_COLUMN_LABELS.length - 1 &&
+          Array.isArray(values) &&
+          values.every((value) => typeof value === "string"),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function saveDraftRkasFilters(filters) {
+  if (Object.keys(filters).length) {
+    localStorage.setItem(DRAFT_RKAS_FILTERS_KEY, JSON.stringify(filters));
+  } else {
+    localStorage.removeItem(DRAFT_RKAS_FILTERS_KEY);
+  }
+}
+
+function draftRkasFilterDisplayValue(item, columnIndex) {
+  const value = getDraftRkasColumnValue(
+    item,
+    columnIndex,
+    draftRkasLineAmount,
+  );
+  if (draftRkasFilterKey(value) === "") return "(Kosong)";
+  if (columnIndex === 17 || columnIndex === 18) {
+    return formatRupiah(Number(value) || 0);
+  }
+  return String(value);
+}
+
+function draftRkasFilterOptions(columnIndex) {
+  const options = new Map();
+  draftRkasItems.forEach((item) => {
+    const value = getDraftRkasColumnValue(
+      item,
+      columnIndex,
+      draftRkasLineAmount,
+    );
+    const key = draftRkasFilterKey(value);
+    if (!options.has(key)) {
+      options.set(key, draftRkasFilterDisplayValue(item, columnIndex));
+    }
+  });
+  return [...options]
+    .map(([key, label]) => ({ key, label }))
+    .sort((first, second) =>
+      first.label.localeCompare(second.label, "id-ID", {
+        numeric: true,
+        sensitivity: "base",
+      }),
+    );
+}
+
+function updateDraftRkasFilterOptions(details, columnIndex) {
+  const list = details.querySelector(".draft-rkas-column-filter-options");
+  if (!list) return;
+  const options = draftRkasFilterOptions(columnIndex);
+  const filters = getDraftRkasFilters();
+  const selectedValues = filters[columnIndex];
+  list.innerHTML = options.length
+    ? options
+        .map(
+          ({ key, label }) => `<label data-filter-label="${escapeSpjFormValue(label.toLocaleLowerCase())}"><input type="checkbox" value="${escapeSpjFormValue(key)}" ${!selectedValues || selectedValues.includes(key) ? "checked" : ""}>${escapeSpjFormValue(label)}</label>`,
+        )
+        .join("")
+    : '<span class="draft-rkas-column-filter-empty">Tidak ada nilai.</span>';
+}
+
+function applyDraftRkasFilterSelection(details, columnIndex) {
+  const list = details.querySelector(".draft-rkas-column-filter-options");
+  if (!list) return;
+  const options = [...list.querySelectorAll('input[type="checkbox"]')];
+  const selectedValues = options
+    .filter((input) => input.checked)
+    .map((input) => input.value);
+  const filters = getDraftRkasFilters();
+  if (selectedValues.length === options.length) {
+    delete filters[columnIndex];
+  } else {
+    filters[columnIndex] = selectedValues;
+  }
+  saveDraftRkasFilters(filters);
+  details
+    .querySelector(".draft-rkas-column-menu > summary")
+    ?.classList.toggle("is-filter-active", columnIndex in filters);
+  applyDraftRkasSearch();
+}
+
 function applyDraftRkasTableLayout(table, widths, frozenColumnCount) {
   const scroll = table.closest(".draft-rkas-table-scroll");
   const columns = table.querySelectorAll("colgroup col");
+  const hiddenColumns = getDraftRkasHiddenColumns();
   widths.forEach((width, index) => {
-    if (columns[index]) columns[index].style.width = `${width}px`;
+    if (!columns[index]) return;
+    columns[index].style.width = `${width}px`;
+    columns[index].hidden = hiddenColumns.has(index);
   });
   table.style.width = `${Math.max(
-    widths.reduce((total, width) => total + width, 0),
+    widths.reduce(
+      (total, width, index) =>
+        total + (hiddenColumns.has(index) ? 0 : width),
+      0,
+    ),
     scroll?.clientWidth || 0,
   )}px`;
 
   const offsets = [];
   widths.reduce((left, width, index) => {
     offsets[index] = left;
-    return left + width;
+    return left + (hiddenColumns.has(index) ? 0 : width);
   }, 0);
+  const frozenEdgeIndex = widths.reduce(
+    (lastVisibleIndex, _width, index) =>
+      index < frozenColumnCount && !hiddenColumns.has(index)
+        ? index
+        : lastVisibleIndex,
+    -1,
+  );
   table.querySelectorAll("[data-draft-rkas-column]").forEach((cell) => {
     const columnIndex = Number(cell.dataset.draftRkasColumn);
+    cell.hidden = hiddenColumns.has(columnIndex);
     const frozen = columnIndex < frozenColumnCount;
     cell.classList.toggle("is-frozen", frozen);
     cell.classList.toggle(
       "is-frozen-edge",
-      frozen && columnIndex === frozenColumnCount - 1,
+      frozen && columnIndex === frozenEdgeIndex,
     );
     if (frozen) {
       cell.style.position = "sticky";
       cell.style.left = `${offsets[columnIndex]}px`;
-      cell.style.zIndex = cell.closest("thead") ? "6" : "2";
+      cell.style.zIndex = cell.closest("thead")
+        ? cell.parentElement.rowIndex === 0
+          ? "9"
+          : "8"
+        : "2";
     } else {
       cell.style.removeProperty("position");
       cell.style.removeProperty("left");
       cell.style.removeProperty("z-index");
     }
   });
+  const visibleColumnCount =
+    DRAFT_RKAS_COLUMN_LABELS.length - hiddenColumns.size;
+  table.querySelectorAll(
+    ".draft-rkas-add-row td, .draft-rkas-empty-row td, #draft-rkas-no-search-results td",
+  ).forEach((cell) => {
+    cell.colSpan = Math.max(1, visibleColumnCount);
+  });
+  const monthGroup = table.querySelector(".draft-rkas-month-group");
+  const visibleMonthCount = DRAFT_RKAS_MONTHS.reduce(
+    (count, _month, index) =>
+      count + (hiddenColumns.has(index + 4) ? 0 : 1),
+    0,
+  );
+  if (monthGroup) {
+    monthGroup.hidden = visibleMonthCount === 0;
+    monthGroup.colSpan = Math.max(1, visibleMonthCount);
+  }
+  const footerLabel = table.querySelector("[data-draft-rkas-footer-label]");
+  const footerLabelSpan = DRAFT_RKAS_COLUMN_LABELS.slice(0, 18).reduce(
+    (count, _label, index) => count + (hiddenColumns.has(index) ? 0 : 1),
+    0,
+  );
+  if (footerLabel) {
+    footerLabel.hidden = footerLabelSpan === 0;
+    footerLabel.colSpan = Math.max(1, footerLabelSpan);
+  }
 }
 
 function bindDraftRkasColumnResizers(table) {
   const widths = getDraftRkasColumnWidths();
   const frozenColumnCount = getDraftRkasFrozenColumnCount();
   applyDraftRkasTableLayout(table, widths, frozenColumnCount);
-  updateDraftRkasFreezeButtons(table, frozenColumnCount);
-  table.querySelectorAll(".draft-rkas-freeze-column").forEach((button) => {
-    button.addEventListener("click", () => {
-      const columnIndex = Number(button.dataset.columnIndex);
-      const currentCount = getDraftRkasFrozenColumnCount();
-      const nextCount = currentCount === columnIndex + 1 ? 0 : columnIndex + 1;
-      localStorage.setItem(DRAFT_RKAS_FROZEN_COLUMNS_KEY, String(nextCount));
-      updateDraftRkasFreezeButtons(table, nextCount);
-      applyDraftRkasTableLayout(table, widths, nextCount);
-    });
-  });
   table.querySelectorAll(".draft-rkas-column-resizer").forEach((handle) => {
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
@@ -5039,28 +5205,181 @@ function bindDraftRkasColumnResizers(table) {
   });
 }
 
-function updateDraftRkasFreezeButtons(table, frozenColumnCount) {
-  table.querySelectorAll(".draft-rkas-freeze-column").forEach((button) => {
-    const columnIndex = Number(button.dataset.columnIndex);
-    const columnLabel = button.dataset.columnLabel;
-    const isActive = columnIndex + 1 === frozenColumnCount;
-    button.textContent = isActive ? "Batal" : "Bekukan";
-    button.setAttribute("aria-pressed", String(isActive));
-    button.setAttribute(
-      "aria-label",
-      `${isActive ? "Batalkan pembekuan" : "Bekukan kolom"} sampai ${columnLabel}`,
+function draftRkasColumnMenu(index, label) {
+  const isFrozen = index + 1 === getDraftRkasFrozenColumnCount();
+  const sortState = getDraftRkasSortState();
+  const isFilterActive = index in getDraftRkasFilters();
+  const actions = [
+    `<button type="button" data-draft-rkas-menu-action="freeze" data-column-index="${index}">${isFrozen ? "Batalkan pembekuan" : "Bekukan sampai kolom ini"}</button>`,
+  ];
+  if (index < DRAFT_RKAS_COLUMN_LABELS.length - 1) {
+    actions.push(
+      `<button type="button" data-draft-rkas-menu-action="sort" data-column-index="${index}" data-sort-direction="asc">Urutkan A-Z / kecil-besar</button>`,
+      `<button type="button" data-draft-rkas-menu-action="sort" data-column-index="${index}" data-sort-direction="desc">Urutkan Z-A / besar-kecil</button>`,
     );
-    button.title = `${isActive ? "Batalkan pembekuan kolom sampai" : "Bekukan kolom sampai"} ${columnLabel}`;
-    button.classList.toggle("is-active", isActive);
-  });
-}
-
-function draftRkasFreezeButton(index, label) {
-  return `<button type="button" class="draft-rkas-freeze-column" data-column-index="${index}" data-column-label="${escapeSpjFormValue(label)}" aria-pressed="false">Bekukan</button>`;
+    if (sortState?.columnIndex === index) {
+      actions.push(
+        `<button type="button" data-draft-rkas-menu-action="clear-sort">Hapus urutan</button>`,
+      );
+    }
+  }
+  actions.push(
+    `<button type="button" data-draft-rkas-menu-action="hide" data-column-index="${index}">Sembunyikan kolom</button>`,
+  );
+  const filter = index < DRAFT_RKAS_COLUMN_LABELS.length - 1
+    ? `<section class="draft-rkas-column-filter"><strong>Filter nilai</strong><input type="search" class="draft-rkas-column-filter-search" placeholder="Cari nilai..." aria-label="Cari nilai untuk ${escapeSpjFormValue(label)}"><div class="draft-rkas-column-filter-actions"><button type="button" data-draft-rkas-filter-select-all>Pilih semua</button>${isFilterActive ? '<button type="button" data-draft-rkas-filter-clear>Hapus filter</button>' : ""}</div><div class="draft-rkas-column-filter-options" aria-label="Nilai yang ditampilkan untuk ${escapeSpjFormValue(label)}"></div></section>`
+    : "";
+  return `<details class="draft-rkas-column-menu" data-draft-rkas-column-menu="${index}"><summary class="${isFilterActive ? "is-filter-active" : ""}" title="Atur kolom ${escapeSpjFormValue(label)}" aria-label="Atur kolom ${escapeSpjFormValue(label)}"><span aria-hidden="true">⋮</span></summary><div class="draft-rkas-column-menu-items" popover="auto">${actions.join("")}${filter}</div></details>`;
 }
 
 function draftRkasColumnResizer(index, label) {
   return `<span class="draft-rkas-column-resizer" data-column-index="${index}" role="separator" aria-orientation="vertical" aria-label="Ubah lebar kolom ${label}" tabindex="0" title="Seret atau gunakan tombol panah kiri dan kanan"></span>`;
+}
+
+function draftRkasColumnVisibilityMenu() {
+  const hiddenColumns = getDraftRkasHiddenColumns();
+  return `<details class="draft-rkas-column-visibility"><summary>Kolom</summary><div class="draft-rkas-column-visibility-items"><strong>Tampilkan kolom</strong>${DRAFT_RKAS_COLUMN_LABELS.map((label, index) => `<label><input type="checkbox" data-draft-rkas-column-toggle="${index}" aria-label="Tampilkan kolom ${escapeSpjFormValue(label)}" ${hiddenColumns.has(index) ? "" : "checked"}>${escapeSpjFormValue(label)}</label>`).join("")}</div></details>`;
+}
+
+function bindDraftRkasColumnMenus(container) {
+  container.querySelectorAll("[data-draft-rkas-column-menu]").forEach((details) => {
+    const columnIndex = Number(details.dataset.draftRkasColumnMenu);
+    const options = details.querySelector(".draft-rkas-column-filter-options");
+    const search = details.querySelector(".draft-rkas-column-filter-search");
+    const menu = details.querySelector(".draft-rkas-column-menu-items");
+    let repositionMenu = null;
+    const updateMenuPosition = () => {
+      if (!menu?.matches(":popover-open")) return;
+      const position = getDraftRkasMenuPosition(
+        details.querySelector("summary").getBoundingClientRect(),
+        menu.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight },
+      );
+      menu.style.left = `${position.left}px`;
+      menu.style.top = `${position.top}px`;
+    };
+    details.addEventListener("toggle", () => {
+      if (!details.open) {
+        if (repositionMenu) {
+          window.removeEventListener("resize", repositionMenu);
+          window.removeEventListener("scroll", repositionMenu, true);
+          repositionMenu = null;
+        }
+        if (menu?.matches(":popover-open")) menu.hidePopover();
+        if (options) options.replaceChildren();
+        return;
+      }
+      updateDraftRkasFilterOptions(details, columnIndex);
+      if (search) search.value = "";
+      if (!menu || typeof menu.showPopover !== "function") return;
+      menu.showPopover();
+      repositionMenu = updateMenuPosition;
+      updateMenuPosition();
+      window.addEventListener("resize", repositionMenu);
+      window.addEventListener("scroll", repositionMenu, true);
+    });
+    menu?.addEventListener("beforetoggle", (event) => {
+      if (event.newState === "closed" && details.open) {
+        details.open = false;
+      }
+    });
+    search?.addEventListener("input", () => {
+      const query = search.value.trim().toLocaleLowerCase();
+      options?.querySelectorAll("label").forEach((label) => {
+        label.hidden = !label.dataset.filterLabel.includes(query);
+      });
+    });
+    options?.addEventListener("change", (event) => {
+      if (event.target.matches('input[type="checkbox"]')) {
+        applyDraftRkasFilterSelection(details, columnIndex);
+      }
+    });
+    details
+      .querySelector("[data-draft-rkas-filter-select-all]")
+      ?.addEventListener("click", () => {
+        options?.querySelectorAll('input[type="checkbox"]').forEach((input) => {
+          input.checked = true;
+        });
+        applyDraftRkasFilterSelection(details, columnIndex);
+      });
+    details
+      .querySelector("[data-draft-rkas-filter-clear]")
+      ?.addEventListener("click", () => {
+        const filters = getDraftRkasFilters();
+        delete filters[columnIndex];
+        saveDraftRkasFilters(filters);
+        updateDraftRkasFilterOptions(details, columnIndex);
+        details
+          .querySelector("summary")
+          ?.classList.remove("is-filter-active");
+        applyDraftRkasSearch();
+      });
+  });
+
+  container.querySelectorAll("[data-draft-rkas-menu-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const columnIndex = Number(button.dataset.columnIndex);
+      if (button.dataset.draftRkasMenuAction === "freeze") {
+        const currentCount = getDraftRkasFrozenColumnCount();
+        const nextCount =
+          currentCount === columnIndex + 1 ? 0 : columnIndex + 1;
+        localStorage.setItem(DRAFT_RKAS_FROZEN_COLUMNS_KEY, String(nextCount));
+      } else if (button.dataset.draftRkasMenuAction === "hide") {
+        const hiddenColumns = getDraftRkasHiddenColumns();
+        hiddenColumns.add(columnIndex);
+        localStorage.setItem(
+          DRAFT_RKAS_HIDDEN_COLUMNS_KEY,
+          JSON.stringify([...hiddenColumns]),
+        );
+      } else if (button.dataset.draftRkasMenuAction === "sort") {
+        localStorage.setItem(
+          DRAFT_RKAS_SORT_KEY,
+          JSON.stringify({
+            columnIndex,
+            direction: button.dataset.sortDirection,
+          }),
+        );
+      } else if (button.dataset.draftRkasMenuAction === "clear-sort") {
+        localStorage.removeItem(DRAFT_RKAS_SORT_KEY);
+      }
+      renderDraftRkas();
+    });
+  });
+
+  container.querySelectorAll("[data-draft-rkas-column-toggle]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const columnIndex = Number(input.dataset.draftRkasColumnToggle);
+      const hiddenColumns = getDraftRkasHiddenColumns();
+      if (input.checked) hiddenColumns.delete(columnIndex);
+      else hiddenColumns.add(columnIndex);
+      localStorage.setItem(
+        DRAFT_RKAS_HIDDEN_COLUMNS_KEY,
+        JSON.stringify([...hiddenColumns]),
+      );
+      applyDraftRkasTableLayout(
+        container.querySelector(".draft-rkas-table"),
+        getDraftRkasColumnWidths(),
+        getDraftRkasFrozenColumnCount(),
+      );
+    });
+  });
+
+  const table = container.querySelector(".draft-rkas-table");
+  table?.addEventListener("input", (event) => {
+    if (
+      event.target.matches(
+        ".draft-rkas-filter-search, .draft-rkas-column-filter-search",
+      )
+    ) {
+      return;
+    }
+    applyDraftRkasSearch();
+  });
+  table?.addEventListener("change", (event) => {
+    if (!event.target.closest(".draft-rkas-column-filter-options")) {
+      applyDraftRkasSearch();
+    }
+  });
 }
 
 function refreshDraftRkasChangeHighlight() {
@@ -5077,7 +5396,6 @@ function refreshDraftRkasChangeHighlight() {
 
       const fields = [
         [0, status.activity],
-        [1, status.explanation],
         [2, status.account],
         [3, status.item],
         [16, status.unit],
@@ -5109,53 +5427,81 @@ function refreshDraftRkasChangeHighlight() {
     });
 }
 
+function draftRkasHeaderCell(
+  index,
+  className = "",
+  rowspan = 2,
+  headerText = null,
+) {
+  const label = DRAFT_RKAS_COLUMN_LABELS[index];
+  const sortState = getDraftRkasSortState();
+  const ariaSort =
+    sortState?.columnIndex === index
+      ? sortState.direction === "asc"
+        ? "ascending"
+        : "descending"
+      : "none";
+  return `<th rowspan="${rowspan}" data-draft-rkas-column="${index}" aria-sort="${ariaSort}" class="${className}">${escapeSpjFormValue(headerText ?? label)}${draftRkasColumnMenu(index, label)}${draftRkasColumnResizer(index, label)}</th>`;
+}
+
 function renderDraftRkas() {
   const container = document.getElementById("draft-rkas-list");
   if (!container) return;
   closeDraftRkasSuggestionPopover();
-  const rows = draftRkasItems.map(draftRkasRowHtml).join("");
+  const rows = sortDraftRkasItems(
+    draftRkasItems,
+    getDraftRkasSortState(),
+    draftRkasLineAmount,
+  )
+    .map(({ item, index }) => draftRkasRowHtml(item, index))
+    .join("");
   container.innerHTML = `
     <div class="draft-rkas-table-scroll">
       <table class="draft-rkas-table">
         <colgroup>${DRAFT_RKAS_DEFAULT_COLUMN_WIDTHS.map(() => "<col>").join("")}</colgroup>
         <thead>
           <tr>
-            <th rowspan="2" data-draft-rkas-column="0" class="draft-rkas-activity-head">Nama Kegiatan${draftRkasFreezeButton(0, "Nama Kegiatan")}${draftRkasColumnResizer(0, "Nama Kegiatan")}</th>
-            <th rowspan="2" data-draft-rkas-column="1" class="draft-rkas-explanation-head">Penjelasan Kegiatan${draftRkasFreezeButton(1, "Penjelasan Kegiatan")}${draftRkasColumnResizer(1, "Penjelasan Kegiatan")}</th>
-            <th rowspan="2" data-draft-rkas-column="2" class="draft-rkas-account">Kode Rekening${draftRkasFreezeButton(2, "Kode Rekening")}${draftRkasColumnResizer(2, "Kode Rekening")}</th>
-            <th rowspan="2" data-draft-rkas-column="3" class="draft-rkas-item-head">Nama Barang/Jasa${draftRkasFreezeButton(3, "Nama Barang/Jasa")}${draftRkasColumnResizer(3, "Nama Barang atau Jasa")}</th>
+            ${draftRkasHeaderCell(0, "draft-rkas-activity-head")}
+            ${draftRkasHeaderCell(1, "draft-rkas-explanation-head")}
+            ${draftRkasHeaderCell(2, "draft-rkas-account")}
+            ${draftRkasHeaderCell(3, "draft-rkas-item-head")}
             <th colspan="12" class="draft-rkas-month-group">Volume per Bulan</th>
-            <th rowspan="2" data-draft-rkas-column="16" class="draft-rkas-unit">Satuan${draftRkasFreezeButton(16, "Satuan")}${draftRkasColumnResizer(16, "Satuan")}</th>
-            <th rowspan="2" data-draft-rkas-column="17" class="draft-rkas-price-cell">Harga Satuan${draftRkasFreezeButton(17, "Harga Satuan")}${draftRkasColumnResizer(17, "Harga Satuan")}</th>
-            <th rowspan="2" data-draft-rkas-column="18" class="draft-rkas-amount">Harga${draftRkasFreezeButton(18, "Harga")}${draftRkasColumnResizer(18, "Harga")}</th>
-            <th rowspan="2" data-draft-rkas-column="19" class="draft-rkas-action">Aksi${draftRkasFreezeButton(19, "Aksi")}${draftRkasColumnResizer(19, "Aksi")}</th>
+            ${draftRkasHeaderCell(16, "draft-rkas-unit")}
+            ${draftRkasHeaderCell(17, "draft-rkas-price-cell")}
+            ${draftRkasHeaderCell(18, "draft-rkas-amount")}
+            ${draftRkasHeaderCell(19, "draft-rkas-action")}
           </tr>
-          <tr>${DRAFT_RKAS_MONTHS.map((month, monthIndex) => `<th data-draft-rkas-column="${monthIndex + 4}" class="draft-rkas-month">${month}${draftRkasFreezeButton(monthIndex + 4, `Volume ${month}`)}${draftRkasColumnResizer(monthIndex + 4, `Volume ${month}`)}</th>`).join("")}</tr>
+          <tr>${DRAFT_RKAS_MONTHS.map((month, monthIndex) => draftRkasHeaderCell(monthIndex + 4, "draft-rkas-month", 1, month)).join("")}</tr>
         </thead>
         <tbody>
-          ${rows || '<tr class="draft-rkas-empty-row"><td colspan="20" class="draft-rkas-empty">Belum ada baris Draft RKAS.</td></tr>'}
+          ${rows || `<tr class="draft-rkas-empty-row"><td colspan="${DRAFT_RKAS_COLUMN_LABELS.length}" class="draft-rkas-empty">Belum ada baris Draft RKAS.</td></tr>`}
           <tr class="draft-rkas-add-row">
-            <td colspan="20">
+            <td colspan="${DRAFT_RKAS_COLUMN_LABELS.length}">
               <button type="button" onclick="addDraftRkasRow()" ${!draftRkasContext ? "disabled" : ""}>
                 <span aria-hidden="true">+</span> Tambah baris
               </button>
             </td>
           </tr>
-          <tr id="draft-rkas-no-search-results" hidden><td colspan="20" class="draft-rkas-empty">Tidak ditemukan data yang cocok.</td></tr>
+          <tr id="draft-rkas-no-search-results" hidden><td colspan="${DRAFT_RKAS_COLUMN_LABELS.length}" class="draft-rkas-empty">Tidak ditemukan data yang cocok.</td></tr>
         </tbody>
         <tfoot><tr>
-          <th colspan="18">Jumlah Anggaran</th>
-          <th id="draft-rkas-footer-total" class="draft-rkas-footer-total">${formatRupiah(draftRkasItems.reduce((sum, item) => sum + draftRkasLineAmount(item), 0))}</th>
-          <th></th>
+          <th colspan="18" data-draft-rkas-footer-label>Jumlah Anggaran</th>
+          <th id="draft-rkas-footer-total" data-draft-rkas-column="18" class="draft-rkas-footer-total">${formatRupiah(draftRkasItems.reduce((sum, item) => sum + draftRkasLineAmount(item), 0))}</th>
+          <th data-draft-rkas-column="19"></th>
         </tr></tfoot>
       </table>
     </div>
-    <div class="draft-rkas-change-legend" aria-label="Status perubahan Draft RKAS">
-      <span><i class="draft-rkas-change-key is-draft-rkas-new"></i>Baru</span>
-      <span><i class="draft-rkas-change-key is-draft-rkas-revised"></i>Direvisi</span>
-      <span><i class="draft-rkas-change-key is-draft-rkas-removed"></i>Dihapus</span>
+    <div class="draft-rkas-table-tools">
+      ${draftRkasColumnVisibilityMenu()}
+      <div class="draft-rkas-change-legend" aria-label="Status perubahan Draft RKAS">
+        <span><i class="draft-rkas-change-key is-draft-rkas-new"></i>Baru</span>
+        <span><i class="draft-rkas-change-key is-draft-rkas-revised"></i>Direvisi</span>
+        <span><i class="draft-rkas-change-key is-draft-rkas-removed"></i>Dihapus</span>
+      </div>
     </div>`;
-  bindDraftRkasColumnResizers(container.querySelector(".draft-rkas-table"));
+  const table = container.querySelector(".draft-rkas-table");
+  bindDraftRkasColumnResizers(table);
+  bindDraftRkasColumnMenus(container);
   updateDraftRkasSaveButton();
   applyDraftRkasSearch();
   updateDraftRkasTotals();
@@ -5185,18 +5531,11 @@ function addDraftRkasRow() {
     unit_price: null,
   });
   draftRkasDirty = true;
-  body.querySelector(".draft-rkas-empty-row")?.remove();
   const itemIndex = draftRkasItems.length - 1;
-  addRow.insertAdjacentHTML(
-    "beforebegin",
-    draftRkasRowHtml(draftRkasItems[itemIndex], itemIndex),
-  );
-  const row = body.querySelector(
+  renderDraftRkas();
+  const row = document.querySelector(
     `[data-draft-rkas-row="${itemIndex}"] .draft-rkas-activity-input`,
   );
-  applyDraftRkasSearch();
-  updateDraftRkasSaveButton();
-  updateDraftRkasTotals();
   row?.scrollIntoView({ block: "nearest", inline: "nearest" });
   row?.focus();
 }
@@ -5211,15 +5550,18 @@ async function saveDraftRkas() {
   for (const item of draftRkasItems.filter(
     (draftItem) => draftItem.master_barang_arkas_id,
   )) {
-    const duplicateKey = draftRkasDuplicateKey(item);
-    if (duplicateKeys.has(duplicateKey)) {
-      showToast(
-        "Warning!",
-        "Draft RKAS memiliki baris dengan nama kegiatan, penjelasan, nama barang, satuan, dan harga satuan yang sama.",
-      );
-      return;
+    const isRemoved = isDraftRkasRemovedItem(item);
+    if (!isRemoved) {
+      const duplicateKey = draftRkasDuplicateKey(item);
+      if (duplicateKeys.has(duplicateKey)) {
+        showToast(
+          "Warning!",
+          "Draft RKAS memiliki baris dengan nama kegiatan, nama barang, satuan, dan harga satuan yang sama.",
+        );
+        return;
+      }
+      duplicateKeys.add(duplicateKey);
     }
-    duplicateKeys.add(duplicateKey);
     const monthlyVolumes = item.monthly_volumes.map((volume) =>
       volume === "" ? 0 : Number(volume),
     );
@@ -5239,6 +5581,7 @@ async function saveDraftRkas() {
         : Number(item.unit_price);
     items.push({
       master_barang_arkas_id: item.master_barang_arkas_id,
+          source_item_id: item.source_item_id || null,
       activity_code: draftRkasActivityCode(item),
       activity_name: item.activity_name || "",
       unit: item.satuan || "",
@@ -5246,7 +5589,9 @@ async function saveDraftRkas() {
       nama_barang_custom: item.nama_barang_custom || "",
       monthly_volumes: monthlyVolumes,
       unit_price: unitPrice,
+      is_bku_realized: Boolean(item.has_bku_realization),
       is_bku_remainder: Boolean(item.has_bku_remainder),
+      is_removed: isRemoved,
     });
   }
 

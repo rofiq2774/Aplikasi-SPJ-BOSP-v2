@@ -329,8 +329,8 @@ function buildQuery(db, filters) {
   const predicates = [
     "ku.\"soft_delete\" = 0",
     "kun.\"soft_delete\" = 0",
-    "ku.\"id_ref_bku\" IN (4, 24, 15, 35)",
-    "upper(trim(kun.\"no_bukti\")) LIKE 'BPU%'",
+    "(ku.\"id_ref_bku\" IN (4, 24, 15, 35) OR upper(trim(kun.\"no_bukti\")) LIKE 'BNU%')",
+    "(upper(trim(kun.\"no_bukti\")) LIKE 'BPU%' OR upper(trim(kun.\"no_bukti\")) LIKE 'BNU%')",
     'a."soft_delete" = 0',
     ...revisionPredicates,
     'ku."id_anggaran" = a."id_anggaran"',

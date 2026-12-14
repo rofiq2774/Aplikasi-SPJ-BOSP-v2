@@ -477,7 +477,10 @@ class RkasSyncRequest(BaseModel):
 
 class DraftRkasItemRequest(BaseModel):
     master_barang_arkas_id: int
+    source_item_id: Optional[str] = None
+    is_bku_realized: bool = False
     is_bku_remainder: bool = False
+    is_removed: bool = False
     activity_code: str = ""
     activity_name: str = ""
     nama_barang_custom: str = ""
@@ -1970,7 +1973,7 @@ async def extract_bku_data(pdf_content: bytes, db):
     # Keyword khusus untuk footer baris jumlah/total di bawah tabel
     FOOTER_KEYWORDS = ["JUMLAH", "TOTAL", "SISA"]
 
-    bpu_pattern = re.compile(r'(\d*BPU\s*\d+)', re.IGNORECASE)
+    bpu_pattern = re.compile(r'(\d*(?:BPU|BNU)\s*\d+)', re.IGNORECASE)
     # Update regex tanggal agar support spasi (jika OCR kurang pas) e.g 03 09 2025
     date_pattern = re.compile(r'\d{2}[-/\s]\d{2}[-/\s]\d{4}')
 
@@ -2652,15 +2655,15 @@ async def import_arkas_transactions(
     if not transactions and not taxes:
         raise HTTPException(
             status_code=400,
-            detail="Tidak ada transaksi BPU atau data pajak ARKAS untuk disinkronkan.",
+            detail="Tidak ada transaksi BPU/BNU atau data pajak ARKAS untuk disinkronkan.",
         )
     if any(
-        not normalize_no_bukti_backend(item.no_bukti).startswith("bpu")
+        not normalize_no_bukti_backend(item.no_bukti).startswith(("bpu", "bnu"))
         for item in transactions
     ):
         raise HTTPException(
             status_code=400,
-            detail="Sinkron ARKAS hanya menerima transaksi dengan no bukti BPU.",
+            detail="Sinkron ARKAS hanya menerima transaksi dengan no bukti BPU atau BNU.",
         )
 
     def item_scope(item):
@@ -3960,10 +3963,13 @@ async def get_transaksi(
                 and_(
                     Transaksi.no_bukti.isnot(None),
                     Transaksi.no_bukti != "",
-                    Transaksi.no_bukti.like("BPU%")
+                    or_(
+                        func.upper(func.trim(Transaksi.no_bukti)).like("BPU%"),
+                        func.upper(func.trim(Transaksi.no_bukti)).like("BNU%"),
+                    )
                 )
             ).order_by(
-                # 1. Urutkan berdasarkan jumlah karakter (agar BPU1-9 di atas BPU10-99)
+                # 1. Urutkan berdasarkan jumlah karakter agar nomor singkat tampil dulu.
                 func.length(Transaksi.no_bukti).asc(), 
                 # 2. Urutkan secara alfabetis untuk nomor dengan jumlah karakter yang sama
                 Transaksi.no_bukti.asc()
@@ -4167,6 +4173,7 @@ async def sync_rkas_data(
             context.revision = incoming.revision
             context.pagu = incoming.pagu
             context.is_active = incoming.is_active
+            context.synced_at = datetime.utcnow()
             db.add_all([
                 RkasItem(
                     rkas_anggaran_id=context.id,
@@ -4347,6 +4354,18 @@ async def get_draft_rkas_items(
             detail="Data RKAS belum tersinkron ke database aplikasi.",
         )
 
+    latest_draft_update_result = await db.execute(
+        select(func.max(DraftRkasItem.updated_at)).where(
+            DraftRkasItem.rkas_anggaran_id == context.id
+        )
+    )
+    latest_draft_update = latest_draft_update_result.scalar_one_or_none()
+    source_synced_after_draft = bool(
+        context.synced_at
+        and latest_draft_update
+        and context.synced_at > latest_draft_update
+    )
+
     result = await db.execute(
         select(DraftRkasItem, MasterBarangArkas)
         .join(
@@ -4358,9 +4377,11 @@ async def get_draft_rkas_items(
     )
     return {
         "status": "success",
+        "source_synced_after_draft": source_synced_after_draft,
         "data": [
             {
                 "master_barang_arkas_id": draft.master_barang_arkas_id,
+                "source_item_id": draft.source_item_id,
                 "id_barang": reference.id_barang,
                 "kode_rekening": reference.kode_rekening,
                 "nama_barang": reference.nama_barang,
@@ -4373,6 +4394,7 @@ async def get_draft_rkas_items(
                 "explanation": draft.explanation,
                 "monthly_volumes": draft.monthly_volumes,
                 "unit_price": draft.unit_price,
+                "is_removed": draft.is_removed,
             }
             for draft, reference in result.all()
         ],
@@ -4563,6 +4585,11 @@ async def save_draft_rkas_items(
                 status_code=400,
                 detail="Volume draft wajib berisi 12 nilai bulanan yang tidak negatif.",
             )
+        if item.is_removed and any(volume > 0 for volume in item.monthly_volumes):
+            raise HTTPException(
+                status_code=400,
+                detail="Baris Draft RKAS yang dihapus harus memiliki volume nol.",
+            )
         if item.unit_price is not None and (
             not math.isfinite(item.unit_price) or item.unit_price < 0
         ):
@@ -4590,7 +4617,8 @@ async def save_draft_rkas_items(
     requested_units = {
         item.unit.strip()
         for item in request.items
-        if item.unit.strip()
+        if not item.is_removed
+        and item.unit.strip()
         and item.unit.strip()
         != str(references[item.master_barang_arkas_id].satuan or "").strip()
     }
@@ -4605,6 +4633,17 @@ async def save_draft_rkas_items(
             for unit in available_units_result.scalars().all()
             if str(unit or "").strip()
         }
+        source_units_result = await db.execute(
+            select(RkasItem.unit).where(
+                RkasItem.rkas_anggaran_id == context.id,
+                RkasItem.unit.in_(requested_units),
+            )
+        )
+        available_units.update(
+            str(unit).strip()
+            for unit in source_units_result.scalars().all()
+            if str(unit or "").strip()
+        )
         if not requested_units.issubset(available_units):
             raise HTTPException(
                 status_code=400,
@@ -4615,26 +4654,27 @@ async def save_draft_rkas_items(
     for draft_item in request.items:
         reference = references[draft_item.master_barang_arkas_id]
         unit = draft_item.unit.strip() or str(reference.satuan or "").strip()
-        duplicate_key = (
-            draft_item.is_bku_remainder,
-            draft_item.activity_name.strip().lower(),
-            draft_item.explanation.strip().lower(),
-            (
-                draft_item.nama_barang_custom.strip()
-                or str(reference.nama_barang or "").strip()
-            ).lower(),
-            unit.lower(),
-            draft_item.unit_price,
-        )
-        if duplicate_key in duplicate_keys:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Draft RKAS tidak boleh memiliki baris dengan nama kegiatan, "
-                    "penjelasan, nama barang, satuan, dan harga satuan yang sama."
-                ),
+        if not draft_item.is_removed:
+            duplicate_key = (
+                draft_item.is_bku_realized,
+                draft_item.is_bku_remainder,
+                draft_item.activity_name.strip().lower(),
+                (
+                    draft_item.nama_barang_custom.strip()
+                    or str(reference.nama_barang or "").strip()
+                ).lower(),
+                unit.lower(),
+                draft_item.unit_price,
             )
-        duplicate_keys.add(duplicate_key)
+            if duplicate_key in duplicate_keys:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Draft RKAS tidak boleh memiliki baris dengan nama kegiatan, "
+                        "nama barang, satuan, dan harga satuan yang sama."
+                    ),
+                )
+            duplicate_keys.add(duplicate_key)
 
         lowest = float(reference.harga_terendah or 0)
         highest = float(reference.harga_tertinggi or 0)
@@ -4672,6 +4712,7 @@ async def save_draft_rkas_items(
                 DraftRkasItem(
                     rkas_anggaran_id=context.id,
                     master_barang_arkas_id=item.master_barang_arkas_id,
+                    source_item_id=(item.source_item_id or "").strip() or None,
                     activity_code=item.activity_code.strip(),
                     activity_name=item.activity_name.strip(),
                     nama_barang_custom=item.nama_barang_custom.strip(),
@@ -4680,6 +4721,7 @@ async def save_draft_rkas_items(
                     explanation=item.explanation.strip(),
                     monthly_volumes=item.monthly_volumes,
                     unit_price=item.unit_price,
+                    is_removed=item.is_removed,
                 )
                 for item in request.items
             ]

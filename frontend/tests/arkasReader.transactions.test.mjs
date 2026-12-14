@@ -102,7 +102,7 @@ test("reads stable item identity and last-update time for ARKAS transactions", (
   assert.deepEqual(parameters, [2026, "fund-1", "budget-1"]);
 });
 
-test("reads BPU transactions from all approved revisions within the fiscal year", () => {
+test("reads BPU and BNU transactions from all approved revisions within the fiscal year", () => {
   const db = createSchemaDb();
   buildQuery(db, {
     fiscalYear: 2026,
@@ -112,6 +112,9 @@ test("reads BPU transactions from all approved revisions within the fiscal year"
 
   const { sql, parameters } = db.queries[0];
   assert.match(sql, /a\."is_approve" = 1 OR a\."is_aktif" = 1/);
+  assert.match(sql, /ku\."id_ref_bku" IN \(4, 24, 15, 35\) OR upper\(trim\(kun\."no_bukti"\)\) LIKE 'BNU%'/);
+  assert.match(sql, /upper\(trim\(kun\."no_bukti"\)\) LIKE 'BPU%'/);
+  assert.match(sql, /upper\(trim\(kun\."no_bukti"\)\) LIKE 'BNU%'/);
   assert.doesNotMatch(sql, /MAX\(ar\."is_revisi"\)/);
   assert.match(sql, /date\(ku\."tanggal_transaksi"\) >= date\(\?\)/);
   assert.match(sql, /date\(ku\."tanggal_transaksi"\) <= date\(\?\)/);

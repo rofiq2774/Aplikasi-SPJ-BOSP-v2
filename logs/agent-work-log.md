@@ -487,3 +487,186 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `logs/agent-work-log.md:481-490` — mencatat perbaikan dan validasi.
 - **Validasi:** tes pemetaan BKU lulus (7/7); `node --check frontend/src/rkasRealization.mjs` dan `git diff --check` lulus; build frontend produksi berhasil dengan peringatan ukuran chunk.
 - **Status:** BERHASIL.
+
+## 2026-12-13 09:59:49 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / validasi duplikat saat menyimpan Draft RKAS yang memiliki baris BKU.
+- **File terdampak:**
+  - `frontend/src/app.js:4062-4077, 5250-5251` — membedakan baris realisasi, baris sisa, dan baris biasa dalam pemeriksaan duplikat serta mengirim penanda realisasi saat penyimpanan.
+  - `backend/main.py:478-481, 4618-4621` — menerima dan menggunakan penanda realisasi saat memvalidasi duplikat.
+  - `backend/tests/test_spj_json_flow.py:3017-3036` — menguji penyimpanan baris biasa, realisasi, dan sisa dengan rincian/harga sama, sambil tetap menolak duplikat biasa.
+  - `logs/agent-work-log.md:491-500` — mencatat perbaikan dan hasil validasi.
+- **Validasi:** tes API Draft RKAS lulus (1/1); tes pemetaan BKU lulus (7/7); pemeriksaan sintaks JavaScript/Python dan `git diff --check` lulus; build frontend produksi berhasil dengan peringatan ukuran chunk.
+- **Status:** BERHASIL.
+
+## 2026-12-13 10:03:27 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / konfirmasi penggantian konteks Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:1807-1821` — mengganti `window.confirm` yang diblokir menjadi `await UI.confirm`, sehingga tombol “Ya, Lanjutkan” menunggu pilihan pengguna dan memuat anggaran yang dipilih.
+  - `logs/agent-work-log.md:502-509` — mencatat penyebab dan validasi.
+- **Validasi:** `node --check frontend/src/app.js`, `git diff --check`, dan build Vite produksi berhasil; tidak tersisa pemanggilan `window.confirm` di `frontend/src`.
+- **Status:** BERHASIL.
+
+## 2026-12-13 10:30:55 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / dukungan transaksi BNU non-tunai pada BKU, SPJ, dan realisasi Draft RKAS.
+- **File terdampak:**
+  - `frontend/arkasReader.cjs:332-333` — pembacaan ARKAS menerima bukti BNU, termasuk tipe BKU yang tidak tercantum pada daftar tipe BPU lama.
+  - `backend/main.py:1974, 2656-2664, 3962-3967` — regex BKU, validasi impor, dan daftar transaksi menerima BPU maupun BNU.
+  - `frontend/src/app.js:921, 1141` — pesan sinkronisasi menyebut BPU/BNU.
+  - `backend/tests/test_spj_json_flow.py:1808-1848` — regresi impor BNU, visibilitas BKU, dan pembuatan kwitansi SPJ.
+  - `frontend/tests/arkasReader.transactions.test.mjs:105-117` — memverifikasi query pembaca ARKAS memasukkan BNU.
+  - `frontend/tests/rkasRealization.test.mjs:165-180` — memverifikasi transaksi BNU dipetakan sebagai realisasi bulanan.
+  - `logs/agent-work-log.md:511-523` — catatan pekerjaan ini.
+- **Validasi:** tes backend `test_spj_json_flow.py` lulus (66/66); tes pembaca ARKAS dan pemetaan Draft lulus (10/10); pemeriksaan sintaks JavaScript/Python dan `git diff --check` lulus; `npm run build` berhasil membangun backend, frontend, dan installer Windows. Build menampilkan peringatan chunk frontend besar serta peringatan dependensi yang sudah ada.
+- **Status:** BERHASIL.
+
+## 2026-12-13 13:10:09 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / menyelaraskan Draft RKAS tersimpan dengan baris RKAS terbaru.
+- **File terdampak:**
+  - `frontend/src/app.js:21, 2078-2088` — saat Draft tersimpan dimuat, tambahkan rincian RKAS terbaru yang belum terwakili tanpa mengganti baris Draft yang sudah ada; tandai Draft berubah agar tambahan dapat disimpan.
+  - `frontend/src/rkasDraftItems.mjs:1-18` — helper untuk mempertahankan Draft lama dan menambahkan baris sumber yang belum tercakup.
+  - `frontend/tests/rkasDraftItems.test.mjs:1-35` — regresi untuk penambahan baris baru dan pencegahan duplikasi baris sumber yang sudah terwakili.
+  - `logs/agent-work-log.md:525-534` — catatan pekerjaan ini.
+- **Validasi:** tes Draft RKAS, konteks RKAS, dan pemetaan realisasi lulus (12/12); pemeriksaan sintaks JavaScript dan `git diff --check` lulus; build frontend produksi berhasil. Build tetap menampilkan peringatan chunk lebih dari 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-13 13:21:39 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / validasi satuan Draft RKAS dari rincian anggaran sumber.
+- **File terdampak:**
+  - `backend/main.py:4612-4625` — izinkan satuan yang tercantum pada rincian RKAS di konteks yang dipilih, tanpa menerima satuan yang tidak terdaftar.
+  - `backend/tests/test_spj_json_flow.py:2834, 2963-2975` — uji bahwa satuan sumber `peserta didik` diterima dan satuan asing tetap ditolak.
+  - `logs/agent-work-log.md:536-544` — catatan pekerjaan ini.
+- **Validasi:** tes `test_draft_rkas_persists_months_and_validates_reference_price` lulus; pemeriksaan sintaks Python dan `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-13 15:52:32 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / mengeluarkan Penjelasan Kegiatan dari pencocokan identitas Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:21-25, 2118-2122, 2480-2488, 4810-4847, 5063-5070` — gunakan kunci sumber tanpa Penjelasan Kegiatan, hapus pembandingan kolom itu pada status perubahan, dan sesuaikan label validasi duplikat.
+  - `frontend/src/rkasDraftItems.mjs:20-55` — kunci duplikat Draft dan fallback identitas baris sumber tidak lagi memasukkan Penjelasan Kegiatan.
+  - `frontend/tests/rkasDraftItems.test.mjs:41-88` — uji bahwa perubahan penjelasan tidak mengubah identitas, tetapi tipe baris BKU dan atribut sumber lain tetap membedakan identitas.
+  - `backend/main.py:4633-4650` — selaraskan validasi duplikat backend tanpa membandingkan Penjelasan Kegiatan.
+  - `backend/tests/test_spj_json_flow.py:3098-3112` — regresi bahwa dua baris yang hanya berbeda penjelasan ditolak sebagai duplikat.
+  - `logs/agent-work-log.md:545-557` — catatan pekerjaan ini.
+- **Validasi:** tes frontend Draft RKAS, realisasi BKU, dan konteks lulus (14/14); tes backend Draft RKAS lulus; pemeriksaan sintaks JavaScript dan `git diff --check` lulus; build frontend berhasil dengan peringatan chunk lebih dari 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-13 16:11:16 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / mengecualikan baris RKAS terhapus dari validasi duplikat.
+- **File terdampak:**
+  - `frontend/src/app.js:4072-4085, 5204-5245` — kenali baris terhapus dari penanda atau status hasil rekonsiliasi, abaikan dari pengecekan duplikat, dan kirim penanda ke backend.
+  - `frontend/src/rkasDraftItems.mjs:41-48` — helper pemeriksaan duplikat mengabaikan baris yang ditandai dihapus.
+  - `frontend/tests/rkasDraftItems.test.mjs:91-109` — uji bahwa baris terhapus tidak menghalangi baris aktif yang identik.
+  - `backend/main.py:482, 4571-4649` — terima penanda hapus, pastikan volumenya nol, dan kecualikan dari validasi duplikat.
+  - `backend/tests/test_spj_json_flow.py:3117-3132` — uji kombinasi baris aktif/terhapus duplikat tetap tersimpan dan validasi penanda hapus.
+  - `logs/agent-work-log.md:558-570` — catatan pekerjaan ini.
+- **Validasi:** tes frontend Draft RKAS, realisasi BKU, dan konteks lulus (15/15); tes backend Draft RKAS lulus; pemeriksaan sintaks dan `git diff --check` lulus; build frontend berhasil dengan peringatan chunk lebih dari 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-13 16:25:18 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / mengaktifkan kembali baris terhapus setelah sinkronisasi RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:2083-2100` — jika sumber lebih baru daripada Draft tersimpan, pulihkan volume baris terhapus yang masih ada pada RKAS; perubahan Draft lain tetap dipertahankan.
+  - `frontend/src/rkasDraftItems.mjs:51-79` — helper pemulihan hanya mengubah volume baris sumber yang terhapus dan tidak mengubah baris realisasi/sisa BKU.
+  - `frontend/tests/rkasDraftItems.test.mjs:113-150` — uji pemulihan baris dan pengecualian baris BKU.
+  - `backend/main.py:4175, 4356-4379` — perbarui waktu sinkron dan laporkan jika sumber RKAS lebih baru daripada simpanan Draft.
+  - `backend/tests/test_spj_json_flow.py:3020, 3149-3176` — uji urutan simpan Draft lalu sinkron ulang.
+  - `logs/agent-work-log.md:571-583` — catatan pekerjaan ini.
+- **Validasi:** tes frontend Draft RKAS, realisasi BKU, dan konteks lulus (17/17); tes backend Draft RKAS lulus; pemeriksaan sintaks dan `git diff --check` lulus; build frontend berhasil dengan peringatan chunk lebih dari 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-13 16:33:22 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / membersihkan penanda hapus Draft RKAS ketika sumber RKAS tidak lagi tersedia.
+- **File terdampak:**
+  - `backend/models.py:277` — simpan status `is_removed` pada setiap baris Draft RKAS.
+  - `backend/alembic/versions/a9b5c3d7e2f1_add_draft_rkas_removed_flag.py:1-41` — migrasi idempotent untuk menambah kolom `is_removed` dengan nilai awal false.
+  - `backend/main.py:4395, 4721` — kembalikan dan persistensikan status hapus melalui API Draft RKAS.
+  - `backend/tests/test_spj_json_flow.py:3135-3140` — uji bahwa status hapus tetap tersimpan dan dikembalikan API.
+  - `frontend/src/app.js:2081-2100, 2474, 4092` — pertahankan status hapus saat memuat Draft; setelah sumber lebih baru disinkronkan, tandai perubahan agar dapat disimpan.
+  - `frontend/src/rkasDraftItems.mjs:51-89` — aktifkan kembali tombstone jika sumber masih ada; buang hanya tombstone tanpa sumber dan pertahankan baris Draft biasa.
+  - `frontend/tests/rkasDraftItems.test.mjs:113-174` — uji aktivasi ulang, pengecualian BKU, pembuangan tombstone tanpa sumber, dan pelestarian baris biasa.
+  - `logs/agent-work-log.md:585-600` — catatan pekerjaan ini.
+- **Validasi:** 16 tes frontend terkait lulus; 6 tes backend Draft RKAS lulus; `alembic heads` menunjukkan revision baru sebagai head; migrasi diuji pada SQLite terisolasi; pemeriksaan sintaks dan `git diff --check` lulus; build penuh berhasil dengan peringatan ukuran chunk Vite.
+- **Catatan perilaku:** baris tombstone tanpa sumber dihilangkan dari Draft setelah sinkronisasi; pengguna perlu menyimpan Draft agar penghapusan persisten di database. Draft biasa tanpa sumber tetap dipertahankan.
+- **Status:** BERHASIL.
+
+## 2026-12-13 16:59:33 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / mencegah duplikasi saat mengaktifkan kembali baris Draft RKAS setelah sinkronisasi.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:51-119` — hanya aktifkan satu baris terhapus per sumber RKAS; pertahankan satu baris aktif dan buang duplikat tombstone maupun duplikat yang sudah aktif.
+  - `frontend/tests/rkasDraftItems.test.mjs:139-216` — regresi untuk empat tombstone dari dua sumber, tombstone duplikat saat baris aktif sudah ada, dan duplikat yang telanjur aktif.
+  - `logs/agent-work-log.md:601-610` — catatan pekerjaan ini.
+- **Panduan skill:** tidak ada skill di `skills/` yang relevan untuk perbaikan logika sinkronisasi ini.
+- **Validasi:** tes Draft RKAS dan realisasi BKU lulus (19/19); build frontend lulus dengan peringatan ukuran chunk Vite; pemeriksaan sintaks dan `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-13 18:28:06 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug / memisahkan Penjelasan Kegiatan dari data barang sumber serta menjaga identitas dan status harga RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:2131-2137, 2175, 2191-2232, 2400-2467, 2517-2527, 3623, 4068, 4139, 4898, 5289` — kosongkan penjelasan pada baris baru, pertahankan input user, bersihkan nilai lama yang identik dengan default ARKAS, keluarkan penjelasan dari pencocokan, dan gunakan identitas sumber untuk membandingkan harga.
+  - `frontend/src/rkasDraftItems.mjs:51-77` — helper identitas sumber, perbandingan harga, dan pembersihan default penjelasan lama.
+  - `frontend/tests/rkasDraftItems.test.mjs:94-133` — uji pencocokan ID sumber, status harga berbeda, dan pelestarian teks pemetaan user.
+  - `backend/models.py:270` — simpan ID baris sumber RKAS di Draft.
+  - `backend/main.py:480, 4384, 4715` — terima, kembalikan, dan persistensikan ID sumber melalui API.
+  - `backend/alembic/versions/c3f5a1d9e7b2_add_draft_rkas_source_item_id.py:1-32` — migrasi kolom nullable untuk Draft lama.
+  - `backend/tests/test_spj_json_flow.py:2986, 3025` — uji round-trip ID sumber Draft.
+  - `logs/agent-work-log.md:612-626` — catatan pekerjaan ini.
+- **Panduan skill:** tidak ada skill yang sesuai; skill komentar kode tidak diterapkan karena komentar tidak diubah.
+- **Validasi:** 22 tes frontend terkait lulus; 6 tes backend Draft RKAS lulus; migrasi SQLite terisolasi dan `alembic heads` lulus; pemeriksaan sintaks serta `git diff --check` lulus; build Vite berhasil dengan peringatan ukuran chunk.
+- **Status:** BERHASIL.
+
+## 2026-12-13 19:52:54 +07:00
+
+- **Jenis pekerjaan:** fitur UI / memadatkan header dan menambahkan menu pengelolaan kolom Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/app.js:367-379, 4143-4223, 4907-5168, 5214-5326` — tambahkan menu freeze/sort/sembunyi, daftar tampilkan kolom, penyimpanan preferensi, header ringkas, dan render ulang yang menjaga tampilan saat baris ditambah/diduplikasi/dihapus.
+  - `frontend/src/styles.css:2774-2840, 2946-3100` — atur dropdown kolom dan header dua tingkat yang lebih pendek.
+  - `frontend/src/rkasTable.mjs:1-37` — helper pengurutan kolom dengan indeks sumber tetap.
+  - `frontend/tests/rkasTable.test.mjs:1-58` — uji pengurutan teks, volume/harga numerik, total, dan stabilitas indeks.
+  - `logs/agent-work-log.md:628-638` — catatan pekerjaan ini.
+- **Validasi:** build Vite dan `git diff --check` lulus; seluruh 27 tes terkait Draft RKAS lulus. Tes frontend lengkap: 67/70 lulus, tiga kegagalan berada pada `spjPdf.font.test.mjs` dan tidak terkait perubahan Draft RKAS. Preview browser merespons, tetapi inisialisasi UI membutuhkan `window.electronAPI` dari preload Electron sehingga click-through visual tidak dapat dijalankan di browser web biasa.
+- **Status:** BERHASIL.
+
+## 2026-12-13 21:56:23 +07:00
+
+- **Jenis pekerjaan:** fitur UI / menambahkan filter nilai kolom Draft RKAS seperti Excel.
+- **File terdampak:**
+  - `frontend/src/app.js:4238-4270, 4964-5077, 5207-5290` — simpan filter per kolom, cari/pilih nilai, terapkan beberapa filter sekaligus ke baris, serta tampilkan status kolom terfilter.
+  - `frontend/src/rkasTable.mjs:1-34` — ekstraksi nilai kolom dan filter pilihan, termasuk nilai kosong.
+  - `frontend/tests/rkasTable.test.mjs:8-29` — uji kombinasi filter dan pilihan nilai kosong.
+  - `frontend/src/styles.css:3015-3110` — gaya panel filter nilai pada menu kolom.
+  - `logs/agent-work-log.md:639-650` — catatan pekerjaan ini.
+- **Validasi:** 28 tes frontend terkait Draft RKAS lulus; build Vite dan `git diff --check` lulus. Build tetap menampilkan peringatan lama ukuran chunk lebih dari 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-13 22:15:16 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug UI / mencegah menu filter Draft RKAS terpotong di tepi tabel.
+- **File terdampak:**
+  - `frontend/src/app.js:5243-5266` — ukur ruang menu saat dibuka dan pilih arah buka yang tidak keluar dari area tabel; bersihkan arah saat menu ditutup.
+  - `frontend/src/styles.css:3035-3044` — tambahkan posisi menu ke kanan/kiri berdasarkan ruang yang tersedia.
+  - `logs/agent-work-log.md:651-658` — catatan pekerjaan ini.
+- **Validasi:** 28 tes frontend terkait Draft RKAS lulus; build Vite dan `git diff --check` lulus. Build menampilkan peringatan ukuran chunk yang sudah ada.
+- **Status:** BERHASIL.
+
+## 2026-12-13 23:20:50 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug UI / mencegah panel filter kolom Draft RKAS terpotong vertikal.
+- **File terdampak:**
+  - `frontend/src/app.js:5232, 5244-5384` — tampilkan menu sebagai popover lapisan atas, tempatkan berdasarkan ruang viewport, dan ikuti perubahan posisi tabel ketika halaman digulir atau diubah ukurannya.
+  - `frontend/src/rkasTable.mjs:35-63` — hitung posisi menu agar tetap di dalam viewport, dengan fallback yang menjaga menu tetap terlihat.
+  - `frontend/tests/rkasTable.test.mjs:9-30` — uji posisi menu pada tepi bawah dan samping.
+  - `frontend/src/styles.css:3021-3044` — jadikan panel popover fixed dan batasi tinggi agar konten menu dapat digulir.
+  - `logs/agent-work-log.md:661-672` — catatan pekerjaan ini.
+- **Validasi:** 29 tes frontend terkait Draft RKAS lulus; build Vite dan `git diff --check` lulus. Build menampilkan peringatan ukuran chunk yang sudah ada.
+- **Status:** BERHASIL.

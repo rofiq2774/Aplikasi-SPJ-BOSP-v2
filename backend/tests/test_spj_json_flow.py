@@ -1805,6 +1805,49 @@ def test_arkas_import_keeps_existing_receipts_and_vendor_identity(spj_client):
     assert imported_response["alamat_toko"] == "Jl. Contoh"
 
 
+def test_arkas_bnu_receipt_is_visible_and_generates_spj(spj_client):
+    scope = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-bnu",
+    }
+    imported = spj_client.post(
+        "/api/transaksi/import-arkas",
+        json={
+            "mode": "keep",
+            "transaksi": [
+                {
+                    **scope,
+                    "tanggal": "05-11-2026",
+                    "no_bukti": "BNU01",
+                    "kode_kegiatan": "02.03.01",
+                    "kode_rekening": "5.1.02.01",
+                    "uraian": "Belanja non tunai",
+                    "volume": 1,
+                    "satuan": "paket",
+                    "harga_satuan": 505064,
+                    "pengeluaran": 505064,
+                }
+            ],
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["saved_count"] == 1
+
+    transactions = spj_client.get("/api/transaksi").json()["data"]
+    assert [item["no_bukti"] for item in transactions] == ["BNU01"]
+
+    generated = spj_client.post(
+        "/api/kwitansi/generate",
+        params=scope,
+    )
+    assert generated.status_code == 200, generated.text
+    assert generated.json()["generated"] == 1
+    kwitansi = spj_client.get("/api/kwitansi", params=scope)
+    assert kwitansi.status_code == 200, kwitansi.text
+    assert [item["no_bukti"] for item in kwitansi.json()["data"]] == ["BNU01"]
+
+
 def test_arkas_import_syncs_spj_vendor_and_preserves_manual_fields(spj_client):
     async def add_existing_spj():
         from models import Kwitansi, Transaksi
@@ -2788,6 +2831,7 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
                             "item_id": "rkas-item",
                             "month": 1,
                             "amount": 500000,
+                            "unit": "peserta didik",
                         }
                     ],
                 }
@@ -2916,6 +2960,22 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
     )
     assert invalid_unit.status_code == 400
 
+    source_unit = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "unit": "peserta didik",
+                    "monthly_volumes": [1] + [0] * 11,
+                    "unit_price": 75,
+                }
+            ],
+        },
+    )
+    assert source_unit.status_code == 200, source_unit.text
+
     saved = spj_client.put(
         "/api/rkas/draft/items",
         json={
@@ -2923,6 +2983,7 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
             "items": [
                 {
                     "master_barang_arkas_id": reference_ids["item-bounded"],
+                    "source_item_id": "rkas-source-1",
                     "activity_code": "02.02.01.",
                     "activity_name": "Kegiatan Pelatihan",
                     "nama_barang_custom": "Nama Barang Sesuai SIPD",
@@ -2957,9 +3018,11 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
         params=base_payload,
     )
     assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["source_synced_after_draft"] is False
     rows = loaded.json()["data"]
     assert rows[0]["monthly_volumes"] == [2] + [0] * 11
     assert rows[0]["unit_price"] == 75
+    assert rows[0]["source_item_id"] == "rkas-source-1"
     assert rows[0]["activity_code"] == "02.02.01."
     assert rows[0]["activity_name"] == "Kegiatan Pelatihan"
     assert rows[0]["nama_barang"] == "Barang Berbatas"
@@ -3022,6 +3085,10 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
                 repeated_reference_item,
                 {
                     **repeated_reference_item,
+                    "is_bku_realized": True,
+                },
+                {
+                    **repeated_reference_item,
                     "is_bku_remainder": True,
                     "monthly_volumes": [0, 1] + [0] * 10,
                 },
@@ -3029,17 +3096,93 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
         },
     )
     assert realized_and_remaining.status_code == 200, realized_and_remaining.text
-    assert realized_and_remaining.json()["item_count"] == 2
+    assert realized_and_remaining.json()["item_count"] == 3
 
-    identical_rows = spj_client.put(
+    same_items_different_explanations = spj_client.put(
         "/api/rkas/draft/items",
         json={
             **base_payload,
-            "items": [repeated_reference_item, repeated_reference_item],
+            "items": [
+                repeated_reference_item,
+                {
+                    **repeated_reference_item,
+                    "explanation": "Penjelasan kegiatan berbeda",
+                },
+            ],
         },
     )
-    assert identical_rows.status_code == 400
-    assert "baris dengan nama kegiatan" in identical_rows.json()["detail"]
+    assert same_items_different_explanations.status_code == 400
+    assert (
+        "baris dengan nama kegiatan"
+        in same_items_different_explanations.json()["detail"]
+    )
+
+    removed_duplicate = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                repeated_reference_item,
+                {
+                    **repeated_reference_item,
+                    "is_removed": True,
+                    "monthly_volumes": [0] * 12,
+                },
+            ],
+        },
+    )
+    assert removed_duplicate.status_code == 200, removed_duplicate.text
+    assert removed_duplicate.json()["item_count"] == 2
+
+    saved_removed_draft = spj_client.get(
+        "/api/rkas/draft/items",
+        params=base_payload,
+    )
+    assert saved_removed_draft.status_code == 200, saved_removed_draft.text
+    assert any(item["is_removed"] for item in saved_removed_draft.json()["data"])
+
+    invalid_removed_row = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {
+                    **repeated_reference_item,
+                    "is_removed": True,
+                }
+            ],
+        },
+    )
+    assert invalid_removed_row.status_code == 400
+
+    resynced_rkas = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOSP Reguler",
+                    "budget_id": "budget-2026-1",
+                    "items": [
+                        {
+                            "item_id": "rkas-item",
+                            "month": 1,
+                            "amount": 500000,
+                            "unit": "peserta didik",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert resynced_rkas.status_code == 200, resynced_rkas.text
+    reloaded_draft = spj_client.get(
+        "/api/rkas/draft/items",
+        params=base_payload,
+    )
+    assert reloaded_draft.status_code == 200, reloaded_draft.text
+    assert reloaded_draft.json()["source_synced_after_draft"] is True
 
 
 def test_draft_rkas_bosp_rules_are_saved_per_school_type(spj_client):

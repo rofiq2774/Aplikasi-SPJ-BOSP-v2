@@ -42,5 +42,6 @@ tes/
 .aider*
 *.diff
 *.patch
+*.db
 struktur_database_arkas.txt
 salinan_arkas.db

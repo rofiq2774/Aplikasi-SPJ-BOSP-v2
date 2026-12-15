@@ -37,6 +37,7 @@ import {
   matchesDraftRkasSearch,
   sortDraftRkasItems,
 } from "./rkasTable.mjs";
+import { renderAsyncStateMarkup } from "./asyncState.mjs";
 
 // ===================== BACKEND BASE URL (child_process) =====================
 // Backend TIDAK lagi dilayani oleh "servis localhost" statis (port 8000).
@@ -1134,12 +1135,36 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
     return;
   }
 
-  showToast("Info!", "Membaca database ARKAS...");
+  const isTaxSync = contextFilterId === "pajak-scope-filter";
+  const syncStatus = document.getElementById(
+    isTaxSync ? "pajak-sync-status" : "bku-sync-status",
+  );
+  const releaseButton = setButtonBusy(
+    document.getElementById(
+      isTaxSync ? "btn-sync-pajak-arkas" : "btn-sync-bku-arkas",
+    ),
+    "Menyinkronkan ARKAS",
+  );
+  renderAsyncPanel(
+    syncStatus,
+    "loading",
+    "Membaca database ARKAS",
+    "Memuat cakupan anggaran yang tersedia.",
+  );
   try {
     const catalog = await window.electronAPI.readArkasContexts();
-    if (catalog.canceled) return;
+    if (catalog.canceled) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
     const contexts = catalog.contexts || [];
     if (!contexts.length) {
+      renderAsyncPanel(
+        syncStatus,
+        "warning",
+        "Data ARKAS tidak ditemukan",
+        "Tidak ditemukan tahun, sumber dana, atau anggaran aktif.",
+      );
       showToast(
         "Warning!",
         "Tidak ditemukan tahun, sumber dana, atau anggaran ARKAS aktif.",
@@ -1155,8 +1180,25 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
     fiscalContexts = [...contextIndex.values()];
     populateFiscalScopeFilters();
     let context = selectedArkasContext(contextFilterId, contexts);
-    if (!context) context = await chooseArkasContext(contexts);
-    if (!context) return;
+    if (!context) {
+      renderAsyncPanel(
+        syncStatus,
+        "loading",
+        "Pilih cakupan sinkronisasi",
+        "Tentukan tahun, sumber dana, dan anggaran dari ARKAS.",
+      );
+      context = await chooseArkasContext(contexts);
+    }
+    if (!context) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
+    renderAsyncPanel(
+      syncStatus,
+      "loading",
+      "Membaca transaksi dan pajak ARKAS",
+      scopeLabel(context),
+    );
     const filters = {
       fiscalYear: context.fiscal_year,
       sourceFundId: context.source_fund_id,
@@ -1166,9 +1208,17 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
       window.electronAPI.readArkasTransactions(filters),
       window.electronAPI.readArkasTaxRecap(filters),
     ]);
-    if (imported.canceled) return;
-    if (importedTaxes.canceled) return;
+    if (imported.canceled || importedTaxes.canceled) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
     if (!imported.transactions?.length && !importedTaxes.taxes?.length) {
+      renderAsyncPanel(
+        syncStatus,
+        "warning",
+        "Tidak ada transaksi atau pajak",
+        `Tidak ditemukan data untuk ${scopeLabel(context)}.`,
+      );
       showToast(
         "Warning!",
         `Tidak ditemukan transaksi BPU/BNU atau data pajak untuk ${scopeLabel(context)}.`,
@@ -1176,13 +1226,22 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
       return;
     }
 
+    renderAsyncPanel(
+      syncStatus,
+      "loading",
+      "Menunggu pilihan cara sinkronisasi",
+      "Tentukan bagaimana data lama ditangani.",
+    );
     const mode = await chooseArkasSyncMode(
       context,
       imported.returned || 0,
       importedTaxes.returned || 0,
       imported.sourceName,
     );
-    if (!mode) return;
+    if (!mode) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
 
     if (
       mode === "replace_all" &&
@@ -1196,9 +1255,16 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
         },
       ))
     ) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
       return;
     }
 
+    renderAsyncPanel(
+      syncStatus,
+      "loading",
+      "Menyimpan sinkronisasi ARKAS",
+      `Menerapkan transaksi dan pajak untuk ${scopeLabel(context)}.`,
+    );
     const response = await apiFetch(`${API_BASE}/transaksi/import-arkas`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1213,6 +1279,12 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
       throw new Error(result.detail || "Gagal mengimpor data ARKAS.");
     }
 
+    renderAsyncPanel(
+      syncStatus,
+      "loading",
+      "Memuat ulang data terkait",
+      "Memperbarui BKU, SPJ, dan rekap pajak.",
+    );
     await loadFiscalContexts();
     await loadDataBKU();
     await loadKwitansiList();
@@ -1222,6 +1294,12 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
       keep: "Data lama dipertahankan; NTPN kosong dilengkapi dari ARKAS",
       update: "Hanya item dengan waktu update ARKAS yang lebih baru diperbarui",
     }[mode];
+    renderAsyncPanel(
+      syncStatus,
+      "success",
+      "Sinkronisasi ARKAS selesai",
+      `${result.saved_count} transaksi disimpan dan data terkait diperbarui.`,
+    );
     showToast(
       "Berhasil!",
       `${modeDescription}. ${result.saved_count} baris diimpor, ` +
@@ -1234,7 +1312,15 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
         `${result.created_kwitansi_count} SPJ dibuat.`,
     );
   } catch (error) {
+    renderAsyncPanel(
+      syncStatus,
+      "error",
+      "Sinkronisasi ARKAS gagal",
+      error.message || "Gagal membaca database ARKAS.",
+    );
     showToast("Error!", error.message || "Gagal membaca database ARKAS.");
+  } finally {
+    releaseButton();
   }
 }
 
@@ -1251,25 +1337,32 @@ async function syncRkasData() {
     return;
   }
 
-  const container = document.getElementById("rkas-list");
-  updateSyncProgress(
+  const container = document.getElementById("rkas-sync-status");
+  const releaseButton = setButtonBusy(
+    document.getElementById("btn-sync-rkas"),
+    "Menyinkronkan RKAS",
+  );
+  renderAsyncPanel(
     container,
-    "RKAS",
-    0,
+    "loading",
     "Membaca database ARKAS",
     "Memuat daftar anggaran dan revisi aktif.",
   );
   try {
     const catalog = await window.electronAPI.readArkasRkasContexts();
     if (catalog.canceled) {
-      renderRkasContexts();
+      renderAsyncPanel(container, "cancelled", "Sinkronisasi dibatalkan");
       return;
     }
     const contexts = catalog.contexts || [];
     if (!contexts.length) {
       if (container) {
-        container.innerHTML =
-          '<div style="padding:24px;text-align:center;color:#64748b;">Tidak ditemukan anggaran RKAS yang dapat disinkronkan.</div>';
+        renderAsyncPanel(
+          container,
+          "warning",
+          "Anggaran RKAS tidak ditemukan",
+          "Tidak ada data anggaran yang dapat disinkronkan.",
+        );
       }
       showToast(
         "Warning!",
@@ -1282,11 +1375,9 @@ async function syncRkasData() {
     for (let index = 0; index < contexts.length; index += 1) {
       const context = contexts[index];
       const currentScope = `${context.fiscal_year} • ${context.source_fund_name || "Sumber dana"} • ${context.revision_label || "Awal"}`;
-      const completedPercent = Math.round((index / contexts.length) * 90);
-      updateSyncProgress(
+      renderAsyncPanel(
         container,
-        "RKAS",
-        completedPercent,
+        "loading",
         `Membaca anggaran ${index + 1} dari ${contexts.length}`,
         currentScope,
       );
@@ -1304,19 +1395,17 @@ async function syncRkasData() {
         ...context,
         items: budget.items || [],
       });
-      updateSyncProgress(
+      renderAsyncPanel(
         container,
-        "RKAS",
-        Math.round(((index + 1) / contexts.length) * 90),
+        "loading",
         `Rincian ${index + 1} dari ${contexts.length} selesai`,
         currentScope,
       );
     }
 
-    updateSyncProgress(
+    renderAsyncPanel(
       container,
-      "RKAS",
-      95,
+      "loading",
       "Menyimpan data RKAS",
       `${contexts.length} anggaran sedang disimpan ke database aplikasi.`,
     );
@@ -1332,19 +1421,17 @@ async function syncRkasData() {
       );
     }
 
-    updateSyncProgress(
-      container,
-      "RKAS",
-      100,
-      "Sinkronisasi selesai",
-      `${saved.context_count} anggaran dan ${saved.item_count} rincian tersimpan.`,
-    );
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
     await loadRkasContexts();
     rkasSelectedContext = null;
     rkasItems = [];
     const report = document.getElementById("rkas-report");
     if (report) report.innerHTML = "";
+    renderAsyncPanel(
+      container,
+      "success",
+      "Sinkronisasi RKAS selesai",
+      `${saved.context_count} anggaran dan ${saved.item_count} rincian tersimpan.`,
+    );
     showToast(
       "Berhasil!",
       `${saved.context_count} anggaran RKAS awal/revisi dari semua tahun dan ` +
@@ -1359,53 +1446,56 @@ async function syncRkasData() {
         .join(", ");
       await UI.alert(
         `Ditemukan ID anggaran ganda${scopes ? ` pada ${scopes}` : ""}. ` +
-          "Data sinkronisasi sudah tersimpan. Simpan pekerjaan lain, lalu tutup dan buka kembali aplikasi. " +
-          "Data akan dirapikan otomatis saat aplikasi dimulai.",
+          "Data sinkronisasi sudah tersimpan. Simpan pekerjaan lain sebelum melanjutkan. " +
+          "Aplikasi akan dimulai ulang dan data akan dirapikan otomatis.",
         {
           title: "Mulai ulang aplikasi diperlukan",
           tone: "warning",
-          okText: "Saya Mengerti",
+          okText: "Mulai Ulang Sekarang",
         },
       );
+      window.electronAPI.restartApplication();
     }
   } catch (error) {
+    renderAsyncPanel(
+      container,
+      "error",
+      "Sinkronisasi RKAS gagal",
+      error.message || "Gagal menyinkronkan data RKAS.",
+    );
     showToast("Error!", error.message || "Gagal menyinkronkan data RKAS.");
     await loadRkasContexts();
+  } finally {
+    releaseButton();
   }
 }
 
-function updateSyncProgress(container, operation, percent, title, detail) {
+function renderAsyncPanel(container, state, title, detail = "") {
   if (!container) return;
-  if (!container.querySelector(".sync-progress")) {
-    container.innerHTML = `
-      <div class="sync-progress" role="status" aria-live="polite">
-        <div class="sync-progress-ring" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <span class="sync-progress-percent">0%</span>
-        </div>
-        <div class="sync-progress-copy">
-          <strong class="sync-progress-title"></strong>
-          <small class="sync-progress-detail"></small>
-        </div>
-      </div>`;
-  }
+  container.innerHTML = renderAsyncStateMarkup({
+    state,
+    title,
+    detail,
+  });
+}
 
-  const ring = container.querySelector(".sync-progress-ring");
-  const safePercent = Math.max(0, Math.min(100, Math.round(percent)));
-  ring.setAttribute("aria-label", `Progres sinkronisasi ${operation}`);
-  ring.style.setProperty("--sync-progress", `${safePercent}%`);
-  ring.setAttribute("aria-valuenow", String(safePercent));
-  container.querySelector(".sync-progress-percent").textContent =
-    `${safePercent}%`;
-  container.querySelector(".sync-progress-title").textContent = title;
-  container.querySelector(".sync-progress-detail").textContent = detail;
+function setButtonBusy(button, label) {
+  if (!button) return () => {};
+  const originalContent = button.innerHTML;
+  const wasDisabled = button.disabled;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.innerHTML = `<span class="button-loading-spinner" aria-hidden="true"></span><span>${escapeSpjFormValue(label)}</span>`;
+  return () => {
+    button.disabled = wasDisabled;
+    button.removeAttribute("aria-busy");
+    button.innerHTML = originalContent;
+  };
 }
 
 async function loadRkasContexts() {
   const container = document.getElementById("rkas-list");
-  if (container) {
-    container.innerHTML =
-      '<div style="padding:24px;text-align:center;color:#64748b;">Memuat RKAS tersimpan...</div>';
-  }
+  renderAsyncPanel(container, "loading", "Memuat RKAS tersimpan");
   try {
     const response = await apiFetch(`${API_BASE}/rkas`);
     const result = await response.json();
@@ -1415,10 +1505,12 @@ async function loadRkasContexts() {
     rkasContexts = result.data || [];
     renderRkasContexts();
   } catch (error) {
-    if (container) {
-      container.innerHTML =
-        '<div style="padding:24px;text-align:center;color:#b91c1c;">Data RKAS tersimpan gagal dimuat.</div>';
-    }
+    renderAsyncPanel(
+      container,
+      "error",
+      "Data RKAS tersimpan gagal dimuat",
+      error.message || "Periksa koneksi aplikasi, lalu coba lagi.",
+    );
     showToast("Error!", error.message || "Gagal memuat data RKAS tersimpan.");
   }
 }
@@ -1477,10 +1569,7 @@ async function showRkasBudget(index) {
   }
 
   const report = document.getElementById("rkas-report");
-  if (report) {
-    report.innerHTML =
-      '<div class="card" style="margin-top:16px;text-align:center;color:#64748b;">Memuat rincian RKAS...</div>';
-  }
+  renderAsyncPanel(report, "loading", "Memuat rincian RKAS");
   try {
     const params = new URLSearchParams({
       fiscal_year: String(context.fiscal_year),
@@ -1500,7 +1589,12 @@ async function showRkasBudget(index) {
     rkasSelectedRecapPeriod = "tahunan";
     renderRkasReport();
   } catch (error) {
-    if (report) report.innerHTML = "";
+    renderAsyncPanel(
+      report,
+      "error",
+      "Rincian RKAS gagal dimuat",
+      error.message || "Gagal membaca rincian RKAS tersimpan.",
+    );
     showToast("Error!", error.message || "Gagal membaca rincian RKAS.");
   }
 }
@@ -1912,8 +2006,12 @@ async function loadDraftRkas() {
     draftRkasBkuItems = [];
     draftRkasBkuHistoryWarning = "";
     draftRkasSortedBarangCache = null;
-    container.innerHTML =
-      '<div style="padding:24px;text-align:center;color:#64748b;">Memuat pagu, referensi kegiatan, dan Draft RKAS...</div>';
+    renderAsyncPanel(
+      container,
+      "loading",
+      "Memuat pagu, referensi kegiatan, dan Draft RKAS",
+      "Menyiapkan data untuk anggaran yang dipilih.",
+    );
     const params = new URLSearchParams({
       fiscal_year: String(context.fiscal_year),
       source_fund_id: context.source_fund_id,
@@ -2166,6 +2264,12 @@ async function loadDraftRkas() {
     renderDraftRkas();
   } catch (error) {
     container.innerHTML = `<div style="padding:24px;text-align:center;color:#b91c1c;">${escapeSpjFormValue(error.message || "Draft RKAS gagal dimuat.")}</div>`;
+    renderAsyncPanel(
+      container,
+      "error",
+      "Draft RKAS gagal dimuat",
+      error.message || "Periksa koneksi aplikasi, lalu coba lagi.",
+    );
     showToast("Error!", error.message || "Gagal memuat Draft RKAS.");
   }
 }
@@ -6017,6 +6121,8 @@ function applyBhpToBKU(bhpItems) {
 
 //load Kwitansi
 async function loadKwitansiList() {
+  const container = document.getElementById("kwitansi-list");
+  renderAsyncPanel(container, "loading", "Memuat daftar SPJ");
   try {
     const params = new URLSearchParams(
       scopeFilterParams(document.getElementById("spj-scope-filter")?.value),
@@ -6031,16 +6137,23 @@ async function loadKwitansiList() {
     );
     const json = await res.json();
 
-    if (json.status === "success") {
-      // SIMPAN KE VARIABEL GLOBAL bkuData UNTUK PENCARIAN
-      bkuData = {
-        transaksi: bkuData?.transaksi || [],
-        kwitansi_list: json.data,
-      };
-      _kwitansiList = json.data;
-      renderKwitansiList(json.data);
+    if (json.status !== "success" || !Array.isArray(json.data)) {
+      throw new Error(json.detail || "Respons daftar SPJ tidak valid.");
     }
+    // SIMPAN KE VARIABEL GLOBAL bkuData UNTUK PENCARIAN
+    bkuData = {
+      transaksi: bkuData?.transaksi || [],
+      kwitansi_list: json.data,
+    };
+    _kwitansiList = json.data;
+    renderKwitansiList(json.data);
   } catch (err) {
+    renderAsyncPanel(
+      container,
+      "error",
+      "Daftar SPJ gagal dimuat",
+      err.message || "Periksa koneksi aplikasi, lalu coba lagi.",
+    );
     showToast("Error!", "Gagal memuat data SPJ: " + err.message);
   }
 }
@@ -6083,10 +6196,7 @@ async function exportKwitansiListExcel() {
 async function loadRekapPajak() {
   const list = document.getElementById("pajak-list");
   const requestId = ++arkasTaxLoadRequest;
-  if (list) {
-    list.innerHTML =
-      "<div style='padding:24px;text-align:center;color:#64748b;'>Memuat rekap pajak tersimpan...</div>";
-  }
+  renderAsyncPanel(list, "loading", "Memuat rekap pajak tersimpan");
   try {
     await loadFiscalContexts();
     if (requestId !== arkasTaxLoadRequest) return;
@@ -6105,9 +6215,12 @@ async function loadRekapPajak() {
     renderRekapPajak(arkasTaxRows);
   } catch (error) {
     if (requestId !== arkasTaxLoadRequest) return;
-    if (list) {
-      list.innerHTML = `<div class="alert alert-danger" role="alert">${escapeSpjFormValue(error.message || "Gagal memuat rekap pajak lokal.")}</div>`;
-    }
+    renderAsyncPanel(
+      list,
+      "error",
+      "Rekap pajak gagal dimuat",
+      error.message || "Gagal memuat rekap pajak lokal.",
+    );
     showToast("Error!", error.message || "Gagal memuat rekap pajak lokal.");
   }
 }
@@ -6341,7 +6454,11 @@ async function openSpjPrintSettings() {
         <h3 style="margin:0;">Atur Printer dan Ukuran Kertas</h3>
         <button class="btn btn-secondary" data-keyboard-action="cancel" onclick="closePopup()">Tutup</button>
       </div>
-      <div class="popup-body">Memuat daftar printer...</div>
+      <div class="popup-body">${renderAsyncStateMarkup({
+        state: "loading",
+        title: "Memuat daftar printer",
+        detail: "Mengambil printer yang tersedia.",
+      })}</div>
     </div>
   `);
 
@@ -6703,7 +6820,6 @@ async function previewKwitansi(id, options = {}) {
       <div class="popup-header">
         <div>
           <h3 style="margin:0;">Preview SPJ</h3>
-          <small style="color:#666;">Memuat data terbaru...</small>
         </div>
         <button class="btn btn-secondary" data-keyboard-action="cancel" onclick="closePopup()">Tutup</button>
       </div>
@@ -6712,7 +6828,11 @@ async function previewKwitansi(id, options = {}) {
           ${buildSpjPreviewNavigation(navigationItems, initialNavigationIndex, initialAutoPrint, true)}
         </div>
         <div id="spj-preview-frame" class="spj-preview-frame">
-          Menyiapkan preview SPJ...
+          ${renderAsyncStateMarkup({
+            state: "loading",
+            title: "Menyiapkan preview SPJ",
+            detail: "Memuat data, membuat PDF, dan menyiapkan tampilan.",
+          })}
         </div>
       </div>
     </div>
@@ -6782,6 +6902,7 @@ async function previewKwitansi(id, options = {}) {
     };
     _spjPreviewState = previewState;
     renderSpjPreviewNavigation(previewState);
+    previewContainer.setAttribute("aria-busy", "true");
     const nativeViewer = document.createElement("embed");
     nativeViewer.id = "spj-native-pdf-viewer";
     nativeViewer.className = "spj-native-pdf-viewer";
@@ -6794,6 +6915,8 @@ async function previewKwitansi(id, options = {}) {
         nativeViewer.dataset.pdfReady = "true";
         previewState.pdfReady = true;
         previewState.busy = false;
+        previewContainer.removeAttribute("aria-busy");
+        previewContainer.querySelector(".sync-progress")?.remove();
         renderSpjPreviewNavigation(previewState);
         appLog("info", `previewKwitansi: PDF viewer bawaan siap id=${id}`);
         const currentItem =
@@ -6815,17 +6938,20 @@ async function previewKwitansi(id, options = {}) {
       () => {
         if (_spjPreviewState !== previewState) return;
         previewState.busy = false;
+        previewContainer.removeAttribute("aria-busy");
+        renderAsyncPanel(
+          previewContainer,
+          "error",
+          "Preview SPJ gagal dimuat",
+          "PDF Preview bawaan gagal memuat dokumen SPJ.",
+        );
         renderSpjPreviewNavigation(previewState);
         showToast("Error!", "PDF Preview bawaan gagal memuat dokumen SPJ.");
       },
       { once: true },
     );
-    previewContainer.replaceChildren(nativeViewer);
+    previewContainer.appendChild(nativeViewer);
     nativeViewer.src = previewFile.url;
-    const subtitle = document.querySelector(
-      "#popup-overlay .popup-header small",
-    );
-    if (subtitle) subtitle.textContent = "";
     appLog(
       "info",
       `previewKwitansi: PDF viewer bawaan disiapkan id=${id}, ukuran=${blob.size} byte`,
@@ -6836,7 +6962,11 @@ async function previewKwitansi(id, options = {}) {
     const message = err?.message || String(err);
     const previewContainer = document.getElementById("spj-preview-frame");
     if (previewContainer) {
-      previewContainer.innerHTML = `<div class="alert alert-danger" role="alert">${escapeSpjFormValue(message)}</div>`;
+      previewContainer.innerHTML = renderAsyncStateMarkup({
+        state: "error",
+        title: "Preview SPJ gagal dimuat",
+        detail: message,
+      });
     }
     appLog("error", `previewKwitansi: GAGAL id=${id}: ${message}`);
     showToast("Error!", `Gagal menampilkan preview SPJ: ${message}`);
@@ -6854,13 +6984,23 @@ async function syncMasterKegiatanArkas() {
     );
     return;
   }
-  showToast(
-    "Info!",
-    "Membaca referensi kegiatan ARKAS, termasuk anggaran draft...",
+  const syncStatus = document.getElementById("master-sync-status");
+  const releaseButton = setButtonBusy(
+    document.getElementById("btn-sync-master-arkas"),
+    "Menyinkronkan kegiatan",
+  );
+  renderAsyncPanel(
+    syncStatus,
+    "loading",
+    "Membaca referensi kegiatan ARKAS",
+    "Termasuk kegiatan dari anggaran draft.",
   );
   try {
     const catalog = await window.electronAPI.readArkasActivityContexts();
-    if (catalog.canceled) return;
+    if (catalog.canceled) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
     const scopeOptions = [
       ...new Map(
         (catalog.contexts || []).map((item) => [
@@ -6870,6 +7010,12 @@ async function syncMasterKegiatanArkas() {
       ).values(),
     ];
     if (!scopeOptions.length) {
+      renderAsyncPanel(
+        syncStatus,
+        "warning",
+        "Konteks anggaran tidak ditemukan",
+        "Tidak ada konteks ARKAS yang dapat dibaca.",
+      );
       showToast(
         "Warning!",
         "Tidak ditemukan konteks anggaran ARKAS, termasuk draft.",
@@ -6882,18 +7028,42 @@ async function syncMasterKegiatanArkas() {
       false,
     );
     if (!context) {
+      renderAsyncPanel(
+        syncStatus,
+        "loading",
+        "Pilih cakupan sinkronisasi",
+        "Tentukan tahun dan sumber dana.",
+      );
       context = await chooseArkasContext(
         scopeOptions,
         "Pilih tahun dan sumber dana",
       );
     }
-    if (!context) return;
+    if (!context) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
+    renderAsyncPanel(
+      syncStatus,
+      "loading",
+      "Mengimpor referensi kegiatan",
+      `${context.fiscal_year} • ${context.source_fund_name || "Sumber dana"}`,
+    );
     const imported = await window.electronAPI.readArkasActivities({
       fiscalYear: context.fiscal_year,
       sourceFundId: context.source_fund_id,
     });
-    if (imported.canceled) return;
+    if (imported.canceled) {
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
+      return;
+    }
     if (!imported.activities?.length) {
+      renderAsyncPanel(
+        syncStatus,
+        "warning",
+        "Referensi kegiatan tidak ditemukan",
+        `Tidak ada kegiatan untuk tahun anggaran ${imported.fiscalYear}.`,
+      );
       showToast(
         "Warning!",
         `Tidak ditemukan referensi kegiatan untuk tahun anggaran ${imported.fiscalYear}.`,
@@ -6901,6 +7071,12 @@ async function syncMasterKegiatanArkas() {
       return;
     }
 
+    renderAsyncPanel(
+      syncStatus,
+      "loading",
+      "Menyimpan referensi kegiatan",
+      `${imported.activities.length.toLocaleString("id-ID")} kegiatan dikirim ke database aplikasi.`,
+    );
     const response = await apiFetch(`${API_BASE}/master-kegiatan/sync-arkas`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -6923,6 +7099,12 @@ async function syncMasterKegiatanArkas() {
       if (selected) scopeSelect.value = scopeFilterValue(selected);
     }
     await loadMasterKegiatan();
+    renderAsyncPanel(
+      syncStatus,
+      "success",
+      "Sinkronisasi kegiatan selesai",
+      `${result.created_count} ditambahkan, ${result.updated_count} diperbarui, ${result.unchanged_count} tetap.`,
+    );
     showToast(
       "Berhasil!",
       `${result.created_count} kegiatan ditambahkan, ` +
@@ -6930,10 +7112,18 @@ async function syncMasterKegiatanArkas() {
         `Referensi lokal yang tidak ada di ARKAS tidak dihapus. Data kegiatan dari anggaran draft juga disertakan.`,
     );
   } catch (error) {
+    renderAsyncPanel(
+      syncStatus,
+      "error",
+      "Sinkronisasi kegiatan gagal",
+      error.message || "Gagal membaca referensi kegiatan ARKAS.",
+    );
     showToast(
       "Error!",
       error.message || "Gagal membaca referensi kegiatan ARKAS.",
     );
+  } finally {
+    releaseButton();
   }
 }
 
@@ -6976,19 +7166,17 @@ async function syncMasterBarangArkas() {
   }
   const syncButton = document.getElementById("btn-sync-barang-arkas");
   const syncStatus = document.getElementById("barang-sync-status");
-  if (syncButton) syncButton.disabled = true;
-  updateSyncProgress(
+  const releaseButton = setButtonBusy(syncButton, "Menyinkronkan barang");
+  renderAsyncPanel(
     syncStatus,
-    "Referensi Barang ARKAS",
-    0,
+    "loading",
     "Membaca database ARKAS",
     "Memuat konteks tahun dan sumber dana.",
   );
-  showToast("Info!", "Membaca referensi barang dari database ARKAS...");
   try {
     const catalog = await window.electronAPI.readArkasActivityContexts();
     if (catalog.canceled) {
-      if (syncStatus) syncStatus.textContent = "Sinkronisasi dibatalkan.";
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
       return;
     }
     const contexts = [
@@ -7000,28 +7188,30 @@ async function syncMasterBarangArkas() {
       ).values(),
     ];
     if (!contexts.length) {
+      renderAsyncPanel(
+        syncStatus,
+        "warning",
+        "Konteks anggaran tidak ditemukan",
+        "Tidak ada tahun atau sumber dana ARKAS yang tersedia.",
+      );
       showToast(
         "Warning!",
         "Tidak ditemukan konteks tahun anggaran dan sumber dana di ARKAS.",
       );
-      if (syncStatus)
-        syncStatus.textContent = "Konteks anggaran ARKAS tidak ditemukan.";
       return;
     }
 
-    updateSyncProgress(
+    renderAsyncPanel(
       syncStatus,
-      "Referensi Barang ARKAS",
-      10,
+      "loading",
       "Menyiapkan cakupan sinkronisasi",
       `${contexts.length} konteks tahun dan sumber dana tersedia.`,
     );
     let context = selectedArkasContext("barang-scope-filter", contexts, false);
     if (!context) {
-      updateSyncProgress(
+      renderAsyncPanel(
         syncStatus,
-        "Referensi Barang ARKAS",
-        12,
+        "loading",
         "Memilih tahun dan sumber dana",
         "Pilih cakupan referensi barang yang akan dibaca.",
       );
@@ -7031,15 +7221,14 @@ async function syncMasterBarangArkas() {
       );
     }
     if (!context) {
-      if (syncStatus) syncStatus.textContent = "Sinkronisasi dibatalkan.";
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
       return;
     }
 
     const contextLabel = `${context.fiscal_year} • ${context.source_fund_name || "Sumber dana"}`;
-    updateSyncProgress(
+    renderAsyncPanel(
       syncStatus,
-      "Referensi Barang ARKAS",
-      18,
+      "loading",
       "Membaca referensi barang aktif",
       contextLabel,
     );
@@ -7049,13 +7238,16 @@ async function syncMasterBarangArkas() {
       sourceFundName: context.source_fund_name,
     });
     if (imported.canceled) {
-      if (syncStatus) syncStatus.textContent = "Sinkronisasi dibatalkan.";
+      renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
       return;
     }
     if (!imported.items?.length) {
-      if (syncStatus) {
-        syncStatus.textContent = `Tidak ada referensi barang aktif untuk tahun ${context.fiscal_year}.`;
-      }
+      renderAsyncPanel(
+        syncStatus,
+        "warning",
+        "Referensi barang tidak ditemukan",
+        `Tidak ada referensi barang aktif untuk tahun ${context.fiscal_year}.`,
+      );
       showToast(
         "Warning!",
         `Tidak ditemukan referensi barang aktif untuk tahun anggaran ${context.fiscal_year}.`,
@@ -7064,17 +7256,9 @@ async function syncMasterBarangArkas() {
     }
 
     const importedCount = imported.items.length;
-    updateSyncProgress(
+    renderAsyncPanel(
       syncStatus,
-      "Referensi Barang ARKAS",
-      70,
-      "Referensi barang selesai dibaca",
-      `${importedCount.toLocaleString("id-ID")} barang aktif • ${contextLabel}`,
-    );
-    updateSyncProgress(
-      syncStatus,
-      "Referensi Barang ARKAS",
-      80,
+      "loading",
       "Menyimpan referensi barang",
       `${importedCount.toLocaleString("id-ID")} barang dikirim ke database aplikasi.`,
     );
@@ -7090,10 +7274,9 @@ async function syncMasterBarangArkas() {
     if (!response.ok) {
       throw new Error(result.detail || "Gagal menyimpan referensi barang.");
     }
-    updateSyncProgress(
+    renderAsyncPanel(
       syncStatus,
-      "Referensi Barang ARKAS",
-      95,
+      "loading",
       "Memuat ulang daftar barang",
       `${result.total.toLocaleString("id-ID")} barang tersimpan untuk ${contextLabel}.`,
     );
@@ -7103,10 +7286,9 @@ async function syncMasterBarangArkas() {
       scopeSelect.value = scopeFilterValue({ ...context, budget_id: "" });
       renderMasterBarangArkas(0);
     }
-    updateSyncProgress(
+    renderAsyncPanel(
       syncStatus,
-      "Referensi Barang ARKAS",
-      100,
+      "success",
       "Sinkronisasi selesai",
       `${result.created_count.toLocaleString("id-ID")} baru • ${result.updated_count.toLocaleString("id-ID")} diperbarui • ${result.unchanged_count.toLocaleString("id-ID")} tetap.`,
     );
@@ -7116,15 +7298,18 @@ async function syncMasterBarangArkas() {
         `${result.unchanged_count} tetap. Data sudah disimpan di database aplikasi.`,
     );
   } catch (error) {
-    if (syncStatus) {
-      syncStatus.textContent = `Sinkronisasi gagal: ${error.message || "Terjadi kesalahan."}`;
-    }
+    renderAsyncPanel(
+      syncStatus,
+      "error",
+      "Sinkronisasi barang gagal",
+      error.message || "Terjadi kesalahan.",
+    );
     showToast(
       "Error!",
       error.message || "Gagal menyinkronkan referensi barang ARKAS.",
     );
   } finally {
-    if (syncButton) syncButton.disabled = false;
+    releaseButton();
   }
 }
 
@@ -7249,14 +7434,23 @@ async function importMasterRekeningBelanja() {
 
 // Load referensi rekening belanja
 async function loadMasterRekeningBelanja() {
+  const container = document.getElementById("master-rekening-list");
+  renderAsyncPanel(container, "loading", "Memuat rekening belanja");
   try {
     const res = await apiFetch(`${API_BASE}/master-rekening-belanja`);
     const json = await res.json();
-    if (json.status === "success") {
-      masterRekeningBelanja = json.data || [];
-      renderMasterRekeningBelanja();
+    if (!res.ok || json.status !== "success" || !Array.isArray(json.data)) {
+      throw new Error(json.detail || "Respons rekening belanja tidak valid.");
     }
+    masterRekeningBelanja = json.data;
+    renderMasterRekeningBelanja();
   } catch (err) {
+    renderAsyncPanel(
+      container,
+      "error",
+      "Rekening belanja gagal dimuat",
+      err.message || "Periksa koneksi aplikasi, lalu coba lagi.",
+    );
     showToast("Error!", "Error loading master rekening belanja: " + err);
   }
 }
@@ -7877,10 +8071,20 @@ window.switchTab = function (tab) {
 };
 
 function renderDataListState(state, title, message, retryAction = "") {
+  if (state === "loading") {
+    return renderAsyncStateMarkup({ state, title, detail: message });
+  }
   const role = state === "error" ? "alert" : "status";
   const retryButton = retryAction
     ? `<button type="button" class="btn btn-secondary btn-sm" onclick="${retryAction}">Coba lagi</button>`
     : "";
+  if (state === "error") {
+    return `
+      <div class="data-list-state--error-panel">
+        ${renderAsyncStateMarkup({ state, title, detail: message })}
+        ${retryButton}
+      </div>`;
+  }
   return `
     <div class="data-list-state data-list-state--${state}" role="${role}">
       <strong>${escapeSpjFormValue(title)}</strong>
@@ -10635,8 +10839,11 @@ async function loadDataBKU() {
   const tbody = document.getElementById("bku-body");
   if (!tbody) return;
 
-  tbody.innerHTML =
-    '<tr><td colspan="13" style="text-align:center;">Memuat data...</td></tr>';
+  tbody.innerHTML = `<tr><td class="loading-table-cell" colspan="13">${renderAsyncStateMarkup({
+    state: "loading",
+    title: "Memuat data BKU",
+    detail: "Mengambil transaksi sesuai filter.",
+  })}</td></tr>`;
 
   try {
     const query = scopeQueryString(
@@ -10647,9 +10854,14 @@ async function loadDataBKU() {
     );
     const result = await response.json();
 
-    // KARENA BACKEND MENGIRIM {"status": "success", "data": [...] }
-    // MAKA KITA AMBIL result.data
-    const transactions = result.data || [];
+      if (
+        !response.ok ||
+        result.status !== "success" ||
+        !Array.isArray(result.data)
+      ) {
+        throw new Error(result.detail || "Respons data BKU tidak valid.");
+      }
+      const transactions = result.data;
 
     // SIMPAN KE VARIABEL GLOBAL bkuData UNTUK PENCARIAN
     bkuData = {
@@ -10660,8 +10872,11 @@ async function loadDataBKU() {
     renderBKUResult(transactions);
   } catch (error) {
     showToast("Gagal!", error);
-    tbody.innerHTML =
-      '<tr><td colspan="13" style="text-align:center; color:red;">Gagal terhubung ke database.</td></tr>';
+    tbody.innerHTML = `<tr><td class="loading-table-cell" colspan="13">${renderAsyncStateMarkup({
+      state: "error",
+      title: "Data BKU gagal dimuat",
+      detail: error.message || "Gagal terhubung ke database.",
+    })}</td></tr>`;
   }
 }
 
@@ -11087,6 +11302,13 @@ function setIdnImgPreview(imgId, src) {
 // Sekarang kegagalan 5xx dicatat lewat variabel `lastError` dan loop benar-
 // benar mengulang; pesan error final baru ditampilkan setelah semua retry habis.
 async function loadIdentitasPeriode(maxRetry = 3) {
+  const listContainer = document.getElementById("idn-list");
+  renderAsyncPanel(
+    listContainer,
+    "loading",
+    "Memuat daftar periode identitas",
+    "Memeriksa periode yang berlaku untuk tanggal pilihan.",
+  );
   let attempt = 0;
   let lastError = null;
   for (;;) {
@@ -11158,6 +11380,12 @@ async function loadIdentitasPeriode(maxRetry = 3) {
     const err =
       lastError || new Error("loadIdentitasPeriode: kegagalan tak terdefinisi");
     appLog("error", "loadIdentitasPeriode gagal: " + err);
+    renderAsyncPanel(
+      listContainer,
+      "error",
+      "Daftar periode identitas gagal dimuat",
+      err.message,
+    );
     showToast("Gagal!", "Tidak dapat memuat daftar identitas: " + err.message);
     return;
   }
@@ -11528,9 +11756,11 @@ function updateIdentitasPreview() {
 // --- LOGIKA NOTIFIKASI TOAST --
 
 // --- LOGIKA UPDATE ---
+let releaseUpdateCheckButton = null;
+
 function initUpdateListeners() {
   const statusContainer = document.getElementById("update-status-container");
-  const msgElement = document.getElementById("update-message");
+  const checkStatus = document.getElementById("update-check-status");
   const progressBar = document.getElementById("download-bar");
   const progressBox = document.getElementById("download-progress-box");
   const restartBtn = document.getElementById("btn-restart");
@@ -11570,9 +11800,11 @@ function initUpdateListeners() {
     changelogContainer.innerHTML = ""; // Bersihkan isi lama
 
     if (!notes) {
-      const loading = document.createElement("p");
-      loading.innerText = "Memuat catatan rilis terbaru...";
-      changelogContainer.appendChild(loading);
+      changelogContainer.innerHTML = renderAsyncStateMarkup({
+        state: "loading",
+        title: "Memuat catatan rilis terbaru",
+        detail: "Mengambil informasi rilis.",
+      });
       fetchLatestChangelog().then((latestNotes) => {
         renderChangelog(latestNotes || "Catatan rilis terbaru tidak tersedia.");
       });
@@ -11618,6 +11850,11 @@ function initUpdateListeners() {
 
   // 1. UPDATE TERSEDIA (Auto Check)
   window.electronAPI.onUpdateAvailable((info) => {
+    releaseUpdateCheckButton?.();
+    releaseUpdateCheckButton = setButtonBusy(
+      document.getElementById("btn-check-update"),
+      "Mengunduh pembaruan",
+    );
     if (navUpdateBtn) {
       navUpdateBtn.classList.add("has-update");
       const dotAv = navUpdateBtn.querySelector(".update-dot");
@@ -11632,8 +11869,16 @@ function initUpdateListeners() {
     );
 
     statusContainer.style.display = "block";
-    msgElement.innerText = `Pembaruan ditemukan. Sedang mengunduh versi ${info.version}...`;
+    renderAsyncPanel(
+      checkStatus,
+      "loading",
+      "Pembaruan tersedia",
+      `Mengunduh versi ${info.version}.`,
+    );
     progressBox.style.display = "block";
+    progressBar.style.width = "0%";
+    progressBar.innerText = "0%";
+    progressBar.style.backgroundColor = "";
 
     // Render changelog dari info.releaseNotes (asumsi berupa array string)
     if (info.releaseNotes) {
@@ -11648,6 +11893,7 @@ function initUpdateListeners() {
     const percent = Math.round(progressObj.percent);
     progressBar.style.width = percent + "%";
     progressBar.innerText = percent + "%";
+    progressBar.setAttribute("aria-valuenow", String(percent));
 
     if (document.getElementById("tab-update").classList.contains("active")) {
       statusContainer.style.display = "block";
@@ -11657,6 +11903,8 @@ function initUpdateListeners() {
 
   // 3. UPDATE SELESAI DIDOWNLOAD
   window.electronAPI.onUpdateDownloaded(() => {
+    releaseUpdateCheckButton?.();
+    releaseUpdateCheckButton = null;
     navUpdateBtn.classList.remove("has-update");
     const dotDl = navUpdateBtn.querySelector(".update-dot");
     if (dotDl) dotDl.hidden = true;
@@ -11668,26 +11916,45 @@ function initUpdateListeners() {
       () => restartAndInstall(),
     );
 
-    msgElement.innerText =
-      "Unduhan selesai! Restart aplikasi untuk menerapkan pembaruan.";
+    renderAsyncPanel(
+      checkStatus,
+      "success",
+      "Pembaruan selesai diunduh",
+      "Restart aplikasi untuk menerapkan pembaruan.",
+    );
     progressBar.style.width = "100%";
     progressBar.innerText = "Selesai";
+    progressBar.setAttribute("aria-valuenow", "100");
     progressBar.style.backgroundColor = "#28a745";
     restartBtn.style.display = "block";
   });
 
   // 4. ERROR
   window.electronAPI.onUpdateError((err) => {
+    releaseUpdateCheckButton?.();
+    releaseUpdateCheckButton = null;
     console.error(err);
-    msgElement.innerText = "Terjadi kesalahan koneksi saat update.";
-    msgElement.style.color = "red";
+    progressBox.style.display = "none";
+    renderAsyncPanel(
+      checkStatus,
+      "error",
+      "Pembaruan gagal",
+      err?.message ||
+        (typeof err === "string" ? err : "") ||
+        "Terjadi kesalahan koneksi saat memeriksa pembaruan.",
+    );
     renderChangelog();
   });
 
   // 5. TIDAK ADA UPDATE
   window.electronAPI.onUpdateNotAvailable(() => {
-    msgElement.innerText = "Aplikasi sudah versi terbaru";
-    msgElement.style.color = "green";
+    releaseUpdateCheckButton?.();
+    releaseUpdateCheckButton = null;
+    renderAsyncPanel(
+      checkStatus,
+      "success",
+      "Aplikasi sudah versi terbaru",
+    );
     progressBox.style.display = "none";
 
     showToast("Tidak Ada Pembaruan", "Aplikasi Anda sudah versi terbaru.");
@@ -11702,17 +11969,23 @@ function initUpdateListeners() {
 
 // Fungsi manual check (jika user klik tombol)
 async function checkForUpdates() {
-  const msgElement = document.getElementById("update-message");
   const statusContainer = document.getElementById("update-status-container");
 
   statusContainer.style.display = "block";
-  msgElement.innerText = "Memeriksa pembaruan...";
-  msgElement.style.color = "black";
-
+  renderAsyncPanel(
+    document.getElementById("update-check-status"),
+    "loading",
+    "Memeriksa pembaruan",
+    "Menghubungi layanan pembaruan.",
+  );
   // pastikan preload jalan
   if (!window.electronAPI) {
-    msgElement.innerText = "Electron API tidak tersedia.";
-    msgElement.style.color = "red";
+    renderAsyncPanel(
+      document.getElementById("update-check-status"),
+      "error",
+      "Pemeriksaan pembaruan tidak tersedia",
+      "Electron API tidak tersedia.",
+    );
     return;
   }
 
@@ -11720,17 +11993,31 @@ async function checkForUpdates() {
     const isDev = await window.electronAPI.isDev();
 
     if (isDev) {
-      msgElement.innerText =
-        "Cek pembaruan tidak tersedia di mode development.";
-      msgElement.style.color = "orange";
+      renderAsyncPanel(
+        document.getElementById("update-check-status"),
+        "warning",
+        "Pembaruan tidak tersedia",
+        "Cek pembaruan tidak tersedia di mode development.",
+      );
       return;
     }
 
     // PRODUCTION → cek update
+    releaseUpdateCheckButton?.();
+    releaseUpdateCheckButton = setButtonBusy(
+      document.getElementById("btn-check-update"),
+      "Memeriksa pembaruan",
+    );
     window.electronAPI.checkForUpdates();
   } catch (err) {
-    msgElement.innerText = "Gagal memeriksa pembaruan.";
-    msgElement.style.color = "red";
+    releaseUpdateCheckButton?.();
+    releaseUpdateCheckButton = null;
+    renderAsyncPanel(
+      document.getElementById("update-check-status"),
+      "error",
+      "Pemeriksaan pembaruan gagal",
+      err?.message || String(err) || "Gagal memeriksa pembaruan.",
+    );
     showToast("Error!", err);
   }
 }
@@ -12009,11 +12296,11 @@ function initApp() {
                     </button>
                 </div>
 
-                <div id="update-status-container" style="margin-top: 25px; display:none;">
-                    <p id="update-message" style="font-weight: 600; color: var(--text-dark);">Mencari pembaruan...</p>
+                <div id="update-status-container" class="update-status-panel" style="margin-top: 25px; display:none;">
+                    <div id="update-check-status"></div>
                     
                     <div id="download-progress-box" class="progress-container">
-                        <div id="download-bar" class="progress-bar">0%</div>
+                        <div id="download-bar" class="progress-bar" role="progressbar" aria-label="Progres unduhan pembaruan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">0%</div>
                     </div>
                     
                     <div id="update-details" class="update-status-text"></div>
@@ -12085,10 +12372,11 @@ function initApp() {
                     </select>
                     <button id="btn-hapus-bku-terpilih" class="btn btn-danger" onclick="deleteSelectedTransaksi()" disabled>Hapus Terpilih</button>
                     <button class="btn btn-primary" onclick="loadDataBKU()">${iconSvg("refreshCw", 15)} Segarkan Data</button>
-                    <button class="btn btn-success" onclick="syncArkas()" title="Impor data BKU dari database ARKAS">Sinkron ARKAS</button>
+                    <button id="btn-sync-bku-arkas" class="btn btn-success" onclick="syncArkas()" title="Impor data BKU dari database ARKAS">Sinkron ARKAS</button>
                     <button class="btn btn-outline-primary" onclick="openManualBKUForm()" title="Fitur sementara dinonaktifkan" disabled>＋ Tambah Manual</button>
                 </div>
         </div>
+        <div id="bku-sync-status" class="async-operation-status"></div>
                 <div class="table-scroll">
                     <table id="table-bku" style="width:100%; border-collapse:collapse;">
                         <thead>
@@ -12431,9 +12719,10 @@ function initApp() {
                     <select id="master-scope-filter" class="form-control" onchange="loadMasterKegiatan()" style="max-width:320px;">
                         <option value="all">Semua tahun / sumber dana</option>
                     </select>
-                    <button class="btn btn-success" onclick="syncMasterKegiatanArkas()" title="Tambah dan perbarui kode kegiatan dari database ARKAS">Sinkron ARKAS</button>
+                    <button id="btn-sync-master-arkas" class="btn btn-success" onclick="syncMasterKegiatanArkas()" title="Tambah dan perbarui kode kegiatan dari database ARKAS">Sinkron ARKAS</button>
                     <button class="btn btn-primary" onclick="exportMasterKegiatanExcel()" title="Ekspor referensi kegiatan yang sedang ditampilkan ke Excel">${iconSvg("download", 15)} Ekspor Excel</button>
                 </div>
+                <div id="master-sync-status" class="async-operation-status"></div>
                 <div class="data-section-heading" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                     <h4 style="margin:0">Daftar Referensi Kegiatan Tersimpan (<span id="master-count">0</span>)</h4>
                 </div>
@@ -12453,7 +12742,7 @@ function initApp() {
                     <button id="btn-sync-barang-arkas" class="btn btn-success" onclick="syncMasterBarangArkas()" title="Salin referensi barang dari database ARKAS ke database aplikasi">Sinkron ARKAS</button>
                     <button class="btn btn-primary" onclick="exportMasterBarangArkasExcel()" title="Ekspor referensi barang yang sedang ditampilkan ke Excel">${iconSvg("download", 15)} Ekspor Excel</button>
                 </div>
-                <div id="barang-sync-status" role="status" aria-live="polite" style="margin-bottom:12px;color:#475569;font-size:13px;"></div>
+                <div id="barang-sync-status" class="async-operation-status"></div>
                 <div class="data-section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
                     <h4 style="margin:0">Daftar Referensi Barang Tersimpan (<span id="barang-count">0</span>)</h4>
                 </div>
@@ -12547,8 +12836,9 @@ function initApp() {
                 <option value="11">November</option>
                 <option value="12">Desember</option>
             </select>
-            <button class="btn btn-success" onclick="syncArkas('pajak-scope-filter')">${iconSvg("refreshCw", 15)} Sinkron ARKAS</button>
+            <button id="btn-sync-pajak-arkas" class="btn btn-success" onclick="syncArkas('pajak-scope-filter')">${iconSvg("refreshCw", 15)} Sinkron ARKAS</button>
         </div>
+        <div id="pajak-sync-status" class="async-operation-status"></div>
         <div id="pajak-list" class="table-container">
             <div style="padding:24px;text-align:center;color:#64748b;">Pilih menu Rekap Pajak untuk membaca data dari ARKAS.</div>
         </div>
@@ -12562,8 +12852,9 @@ function initApp() {
                 <h3 style="margin:0;">${iconSvg("book", 17)} Data RKAS</h3>
                 <small style="color:#64748b;">Sinkronkan dari ARKAS untuk menyimpan anggaran dan rincian ke database aplikasi.</small>
             </div>
-            <button class="btn btn-success" onclick="syncRkasData()">${iconSvg("refreshCw", 15)} Sinkron ARKAS</button>
+            <button id="btn-sync-rkas" class="btn btn-success" onclick="syncRkasData()">${iconSvg("refreshCw", 15)} Sinkron ARKAS</button>
         </div>
+        <div id="rkas-sync-status" class="async-operation-status"></div>
         <div id="rkas-list" class="table-container">
             <div style="padding:24px;text-align:center;color:#64748b;">Klik "Sinkron ARKAS" untuk membaca data RKAS pada ARKAS.</div>
         </div>

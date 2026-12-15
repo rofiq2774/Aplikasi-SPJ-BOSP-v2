@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   checkForUpdates: () => ipcRenderer.send("check-for-updates"),
   restartApp: () => ipcRenderer.send("restart-app"),
+  restartApplication: () => ipcRenderer.send("restart-application"),
 
   onUpdateAvailable: listener =>
     ipcRenderer.on("update-available", (_, info) => listener(info)),

@@ -601,6 +601,11 @@ ipcMain.on("restart-app", () => {
   autoUpdater.quitAndInstall();
 });
 
+ipcMain.on("restart-application", () => {
+  app.relaunch();
+  app.quit();
+});
+
 // 3. Mengirim status ke UI saat update tersedia
 autoUpdater.on("update-available", (info) => {
   if (mainWindow) mainWindow.webContents.send("update-available", info);

@@ -681,3 +681,36 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `logs/agent-work-log.md:674-683` — catatan pekerjaan ini.
 - **Validasi:** 6 tes `rkasTable.test.mjs` lulus; `npm run build` lengkap berhasil (PyInstaller, Vite, dan Electron). Build menampilkan peringatan chunk Vite besar dan peringatan dependensi yang sudah ada. `git diff --check` lulus. Perubahan versi otomatis dari build dikembalikan ke versi awal.
 - **Status:** BERHASIL.
+
+## 2026-12-15 12:37:06 +07:00
+
+- **Jenis pekerjaan:** perbaikan alur restart setelah sinkronisasi RKAS dan tampilan loading Draft RKAS.
+- **File terdampak:**
+  - `frontend/index.js:604-607` - tambahkan IPC untuk relaunch aplikasi tanpa mengubah alur restart updater.
+  - `frontend/preload.js:53` - sediakan API renderer untuk meminta relaunch.
+  - `frontend/src/app.js:1360-1370` - ubah tombol peringatan duplikasi menjadi "Mulai Ulang Sekarang" dan jalankan relaunch setelah dikonfirmasi; `1915-1922` - tampilkan spinner saat Draft RKAS dimuat.
+  - `frontend/src/styles.css:2331-2346` - tambahkan gaya cincin loading berputar, menggunakan warna indikator progres sinkronisasi.
+  - `logs/agent-work-log.md:685-695` - catatan pekerjaan ini.
+- **Validasi:** build penuh `npm run build` berhasil, termasuk backend PyInstaller, frontend Vite, dan packaging Electron/NSIS; `git diff --check` lulus. Build mencatat peringatan ukuran chunk Vite, metadata `description`/`author` Electron yang belum ada, serta hidden import opsional yang tidak ditemukan.
+- **Status:** BERHASIL.
+
+## 2026-12-15 12:40:12 +07:00
+
+- **Jenis pekerjaan:** investigasi pola loading dan sinkronisasi UI.
+- **File aplikasi terdampak:** tidak ada perubahan kode; analisis mencakup `frontend/src/app.js:692-803, 1124-1238, 1241-1423, 1483-1505, 1778-2175, 6089-6117, 6348-6402, 6852-7133, 10640-10668, 11530-11697`, serta `frontend/src/styles.css:769-785, 2305-2377, 4082-4090, 5004-5034`.
+- **Perubahan:** identifikasi variasi UI loading (panel lingkaran progres, spinner, teks inline, baris tabel, popup, toast, progress unduhan), ketidakseragaman status gagal/batal, dan arahan komponen loading bersama.
+- **Validasi:** inspeksi kode dan CSS; tidak menjalankan tes karena tidak ada kode aplikasi yang diubah. Pemeriksaan `git diff --check` dijalankan setelah catatan ini ditambahkan.
+- **Status:** BERHASIL (analisis selesai; implementasi belum diminta).
+
+## 2026-12-15 12:50:26 +07:00
+
+- **Jenis pekerjaan:** penyelarasan tampilan loading dan status seluruh pemuatan data/sinkronisasi.
+- **File terdampak:**
+  - `frontend/src/asyncState.mjs:14-42` — komponen markup bersama untuk spinner, status selesai/peringatan/gagal/dibatalkan, escaping teks, dan atribut aksesibilitas.
+  - `frontend/src/app.js:1125-1320, 1327-1479, 1498-1598, 2009-2016, 6123-6218, 6457-6461, 6831-6970, 6976-7308, 7438-7452, 8073-8094, 10838-10880, 11304-11390, 11761-12020` — gunakan panel bersama pada proses muat/sinkron, tampilkan tahap serta hasil proses, cegah klik sinkron ganda, dan pertahankan galat/batal pada area status.
+  - `frontend/src/app.js:12295-12299, 12383-12387, 12730-12734, 12847-12865` — sediakan area status dan identitas tombol untuk sinkronisasi pada halaman terkait; progress unduhan update tetap memakai persentase aktual.
+  - `frontend/src/styles.css:1855-1863, 2312-2438, 4009-4018, 5101-5111` — samakan panel spinner/status, tombol loading, tabel, preview PDF, dan tampilan progres unduhan; animasi mengikuti reduced-motion.
+  - `frontend/tests/asyncState.test.mjs:1-34` — uji markup aksesibel, tidak menampilkan persentase palsu, escaping, dan status terminal.
+  - `logs/agent-work-log.md` — catatan hasil pekerjaan ini.
+- **Validasi:** 11 tes frontend terarah lulus; `node --check` pada `app.js` dan `asyncState.mjs` lulus; `npm run build` Vite berhasil; `git diff --check` lulus; pencarian placeholder loading lama tidak menemukan kecocokan. Build hanya memberi peringatan chunk lebih dari 500 kB.
+- **Status:** BERHASIL.

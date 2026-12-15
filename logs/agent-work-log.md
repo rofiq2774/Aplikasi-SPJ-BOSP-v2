@@ -670,3 +670,14 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `logs/agent-work-log.md:661-672` — catatan pekerjaan ini.
 - **Validasi:** 29 tes frontend terkait Draft RKAS lulus; build Vite dan `git diff --check` lulus. Build menampilkan peringatan ukuran chunk yang sudah ada.
 - **Status:** BERHASIL.
+
+## 2026-12-15 10:23:50 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug pencarian dropdown tabel Draft RKAS dan penambahan tombol bersihkan filter.
+- **File terdampak:**
+  - `frontend/src/rkasTable.mjs:21-51` — normalisasi pencarian, pencocokan semua kata kunci tanpa membedakan aksen, dan prioritas frasa yang lebih tepat.
+  - `frontend/src/app.js:3697-3713, 3937-3982, 5230, 5286-5321` — gunakan pencarian berbasis kata kunci pada dropdown kegiatan, barang, dan filter nilai; urutkan kecocokan relevan sebelum prioritas tahun/sumber dana; tampilkan tombol “Bersihkan” di samping “Pilih semua”.
+  - `frontend/tests/rkasTable.test.mjs:11-19` — uji urutan kata kunci, semua kata harus cocok, aksen, dan prioritas kecocokan frasa.
+  - `logs/agent-work-log.md:674-683` — catatan pekerjaan ini.
+- **Validasi:** 6 tes `rkasTable.test.mjs` lulus; `npm run build` lengkap berhasil (PyInstaller, Vite, dan Electron). Build menampilkan peringatan chunk Vite besar dan peringatan dependensi yang sudah ada. `git diff --check` lulus. Perubahan versi otomatis dari build dikembalikan ke versi awal.
+- **Status:** BERHASIL.

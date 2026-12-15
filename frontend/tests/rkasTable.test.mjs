@@ -2,9 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   filterDraftRkasItems,
+  getDraftRkasSearchPriority,
   getDraftRkasMenuPosition,
+  matchesDraftRkasSearch,
   sortDraftRkasItems,
 } from "../src/rkasTable.mjs";
+
+test("matches every search keyword and ranks exact phrases first", () => {
+  assert.equal(matchesDraftRkasSearch("  paket   buku ", ["Buku Paket"]), true);
+  assert.equal(matchesDraftRkasSearch("paket pensil", ["Buku Paket"]), false);
+  assert.equal(matchesDraftRkasSearch("cafe", ["Café"]), true);
+  assert.equal(
+    getDraftRkasSearchPriority("buku paket", ["Buku Paket"]),
+    0,
+  );
+  assert.equal(getDraftRkasSearchPriority("buku paket", ["Paket Buku"]), 3);
+});
 
 test("positions a column menu inside viewport at bottom and side edges", () => {
   const menu = { width: 240, height: 420 };

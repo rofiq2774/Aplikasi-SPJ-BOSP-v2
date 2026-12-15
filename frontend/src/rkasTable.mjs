@@ -18,6 +18,38 @@ export function draftRkasFilterKey(value) {
     : String(value);
 }
 
+function normalizeDraftRkasSearchText(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("id-ID")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function matchesDraftRkasSearch(searchText, values) {
+  const query = normalizeDraftRkasSearchText(searchText);
+  if (!query) return true;
+  const searchableText = values
+    .map(normalizeDraftRkasSearchText)
+    .join(" ");
+  return query.split(" ").every((keyword) => searchableText.includes(keyword));
+}
+
+export function getDraftRkasSearchPriority(searchText, values) {
+  const query = normalizeDraftRkasSearchText(searchText);
+  if (!query) return 0;
+  const normalizedValues = values.map(normalizeDraftRkasSearchText);
+  const searchableText = normalizedValues.join(" ");
+  if (!query.split(" ").every((keyword) => searchableText.includes(keyword))) {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (normalizedValues.some((value) => value === query)) return 0;
+  if (normalizedValues.some((value) => value.startsWith(query))) return 1;
+  if (normalizedValues.some((value) => value.includes(query))) return 2;
+  return 3;
+}
+
 export function filterDraftRkasItems(items, filters, getAmount) {
   return items
     .map((item, index) => ({ item, index }))

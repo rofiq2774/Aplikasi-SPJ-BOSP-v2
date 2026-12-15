@@ -31,8 +31,10 @@ import {
 import {
   draftRkasFilterKey,
   filterDraftRkasItems,
+  getDraftRkasSearchPriority,
   getDraftRkasColumnValue,
   getDraftRkasMenuPosition,
+  matchesDraftRkasSearch,
   sortDraftRkasItems,
 } from "./rkasTable.mjs";
 
@@ -3695,22 +3697,20 @@ function ensureDraftRkasActivityPicker() {
 function renderDraftRkasActivityPickerOptions(searchText = "") {
   const menu = document.getElementById("draft-rkas-activity-menu");
   if (!menu) return;
-  const normalizedSearch = String(searchText || "")
-    .trim()
-    .toLocaleLowerCase();
   const item = draftRkasItems[draftRkasActivityPickerIndex];
   const currentName = String(item?.activity_name || "");
   const activities = draftRkasActivities.filter((activity) =>
-    `${activity.kode_kegiatan} ${activity.nama_kegiatan}`
-      .toLocaleLowerCase()
-      .includes(normalizedSearch),
+    matchesDraftRkasSearch(searchText, [
+      activity.kode_kegiatan,
+      activity.nama_kegiatan,
+    ]),
   );
   const currentIsMissing =
     currentName &&
     !draftRkasActivities.some(
       (activity) => activity.nama_kegiatan === currentName,
     ) &&
-    currentName.toLocaleLowerCase().includes(normalizedSearch);
+    matchesDraftRkasSearch(searchText, [currentName]);
   const options = activities
     .map(
       (activity) => `
@@ -3937,9 +3937,7 @@ function ensureDraftRkasBarangPicker() {
 function renderDraftRkasBarangPickerOptions(searchText = "") {
   const menu = document.getElementById("draft-rkas-barang-menu");
   if (!menu) return;
-  const query = String(searchText || "")
-    .trim()
-    .toLocaleLowerCase();
+  const query = String(searchText || "").trim();
   const resultsContainer = menu.querySelector(".draft-rkas-barang-results");
   if (!resultsContainer) return;
   if (!query) {
@@ -3948,19 +3946,21 @@ function renderDraftRkasBarangPickerOptions(searchText = "") {
     return;
   }
   const currentItem = draftRkasItems[draftRkasBarangPickerIndex];
+  const getSearchValues = (reference) => [
+    reference.nama_barang,
+    reference.kode_rekening,
+    reference.id_barang,
+    reference.satuan,
+  ];
   const matches = masterBarangArkas
-    .filter((reference) => {
-      const text = [
-        reference.nama_barang,
-        reference.kode_rekening,
-        reference.id_barang,
-        reference.satuan,
-      ]
-        .join(" ")
-        .toLocaleLowerCase();
-      return text.includes(query);
-    })
+    .filter((reference) =>
+      matchesDraftRkasSearch(query, getSearchValues(reference)),
+    )
     .sort((left, right) => {
+      const searchPriority =
+        getDraftRkasSearchPriority(query, getSearchValues(left)) -
+        getDraftRkasSearchPriority(query, getSearchValues(right));
+      if (searchPriority) return searchPriority;
       const leftPriority = draftRkasBarangScopePriority(left);
       const rightPriority = draftRkasBarangScopePriority(right);
       for (let index = 0; index < leftPriority.length; index += 1) {
@@ -5227,7 +5227,7 @@ function draftRkasColumnMenu(index, label) {
     `<button type="button" data-draft-rkas-menu-action="hide" data-column-index="${index}">Sembunyikan kolom</button>`,
   );
   const filter = index < DRAFT_RKAS_COLUMN_LABELS.length - 1
-    ? `<section class="draft-rkas-column-filter"><strong>Filter nilai</strong><input type="search" class="draft-rkas-column-filter-search" placeholder="Cari nilai..." aria-label="Cari nilai untuk ${escapeSpjFormValue(label)}"><div class="draft-rkas-column-filter-actions"><button type="button" data-draft-rkas-filter-select-all>Pilih semua</button>${isFilterActive ? '<button type="button" data-draft-rkas-filter-clear>Hapus filter</button>' : ""}</div><div class="draft-rkas-column-filter-options" aria-label="Nilai yang ditampilkan untuk ${escapeSpjFormValue(label)}"></div></section>`
+    ? `<section class="draft-rkas-column-filter"><strong>Filter nilai</strong><input type="search" class="draft-rkas-column-filter-search" placeholder="Cari nilai..." aria-label="Cari nilai untuk ${escapeSpjFormValue(label)}"><div class="draft-rkas-column-filter-actions"><button type="button" data-draft-rkas-filter-select-all>Pilih semua</button><button type="button" data-draft-rkas-filter-clear>Bersihkan</button></div><div class="draft-rkas-column-filter-options" aria-label="Nilai yang ditampilkan untuk ${escapeSpjFormValue(label)}"></div></section>`
     : "";
   return `<details class="draft-rkas-column-menu" data-draft-rkas-column-menu="${index}"><summary class="${isFilterActive ? "is-filter-active" : ""}" title="Atur kolom ${escapeSpjFormValue(label)}" aria-label="Atur kolom ${escapeSpjFormValue(label)}"><span aria-hidden="true">⋮</span></summary><div class="draft-rkas-column-menu-items" popover="auto">${actions.join("")}${filter}</div></details>`;
 }
@@ -5286,7 +5286,9 @@ function bindDraftRkasColumnMenus(container) {
     search?.addEventListener("input", () => {
       const query = search.value.trim().toLocaleLowerCase();
       options?.querySelectorAll("label").forEach((label) => {
-        label.hidden = !label.dataset.filterLabel.includes(query);
+        label.hidden = !matchesDraftRkasSearch(query, [
+          label.dataset.filterLabel,
+        ]);
       });
     });
     options?.addEventListener("change", (event) => {

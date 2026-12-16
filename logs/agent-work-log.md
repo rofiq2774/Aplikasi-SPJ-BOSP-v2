@@ -797,3 +797,18 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Temuan:** log pengguna menunjukkan backend dihentikan setelah health check 20 detik; enkripsi database dijalankan saat import sebelum logger backend aktif (`backend/database.py:192-210`). Executable terpasang berhasil mencapai `/health` dengan database uji terisolasi, sehingga penyebab spesifik pada database/kunci pengguna belum terkonfirmasi.
 - **Validasi:** `node --check frontend/index.js`, `git diff --check`, dan packaging Windows `--dir` berhasil; uji executable terpasang pada data sementara memberi `/health` 200; output sementara dibersihkan. Database pengguna tidak dibaca atau diubah.
 - **Status:** GAGAL untuk memastikan pemulihan pada database pengguna; perubahan diagnostik dan timeout sudah diterapkan, tetapi perlu diuji pada instalasi/data pengguna.
+
+## 2026-12-16 23:15:26 +07:00
+
+- **Jenis pekerjaan:** fitur UX / indikator proses startup aplikasi.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`.
+- **File terdampak:**
+  - `frontend/index.js:165-168` — menambahkan pengiriman status startup ke jendela Electron.
+  - `frontend/index.js:277-303, 453-468` — memperbarui status saat backend memeriksa database dan ketika menunggu layanan siap.
+  - `frontend/index.js:496-679, 1371-1414` — tampilkan jendela status sebelum startup backend, muat renderer utama setelah health check berhasil, dan pertahankan status error beserta lokasi log jika startup gagal.
+  - `frontend/preload.js:6-7` — mengekspos listener status startup ke halaman lokal.
+  - `frontend/public/startup.html:1-133` — menambahkan tampilan loading dengan tahap pekerjaan, indikator tanpa persentase palsu, dukungan reduced motion, dan pesan kegagalan.
+  - `logs/agent-work-log.md` — mencatat pekerjaan ini.
+- **Temuan konteks:** log aplikasi sebelumnya menunjukkan enkripsi pertama memproses 6 file database/backup sekitar 70 detik; startup selanjutnya bervariasi hingga sekitar 43 detik. Perubahan ini membuat penantian terlihat, bukan mengklaim mempercepat migrasi/enkripsi.
+- **Validasi:** `node --check frontend/index.js`, `node --check frontend/preload.js`, `git diff --check`, dan `npm run build` berhasil; Vite menyalin `startup.html` ke `frontend/dist/startup.html`. Peringatan ukuran chunk besar yang sudah ada tetap muncul.
+- **Status:** BERHASIL.

@@ -162,6 +162,11 @@ let backendApiToken = "";
 let databaseEncryptionKey = "";
 let backendStartupError = null;
 
+function setStartupStatus(title, detail = "", state = "loading") {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("startup-status", { title, detail, state });
+}
+
 const net = require("net");
 
 function getRandomPort() {
@@ -288,6 +293,10 @@ function waitForBackend(url, timeout = 20000) {
       const elapsed = Date.now() - start;
       if (elapsed - lastWaitLog >= 30000) {
         lastWaitLog = elapsed;
+        setStartupStatus(
+          "Menyiapkan layanan aplikasi",
+          `Pemeriksaan database dan layanan lokal masih berlangsung (${Math.floor(elapsed / 1000)} detik).`,
+        );
         writeAppLog(
           "info",
           "frontend-main",
@@ -444,6 +453,10 @@ async function startPythonBackend() {
     await spawnBackendOnPort(port);
 
     try {
+      setStartupStatus(
+        "Menjalankan layanan aplikasi",
+        "Backend sedang memeriksa database lokal dan memulai layanan.",
+      );
       await waitForBackend(
         `${getBackendBaseUrl()}/health`,
         BACKEND_STARTUP_TIMEOUT_MS,
@@ -480,14 +493,20 @@ async function startPythonBackend() {
 app.commandLine.appendSwitch("lang", "id-ID");
 /* ===================================================== */
 
+function getStartupPagePath() {
+  return app.isPackaged
+    ? path.join(__dirname, "dist", "startup.html")
+    : path.join(__dirname, "public", "startup.html");
+}
+
 async function createWindow() {
-  // Siapkan jendela, pastikan backend sehat, muat renderer, lalu teruskan lognya.
   const version = app.getVersion();
 
   const win = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    show: false, // ⬅️ penting: cegah tampil kecil dulu
+    width: 520,
+    height: 340,
+    show: false,
+    resizable: false,
     title: `Aplikasi SPJ BOSP v${version}`,
     icon: path.join(__dirname, "assets", "logo.png"),
     autoHideMenuBar: true,
@@ -499,24 +518,14 @@ async function createWindow() {
     },
   });
   mainWindow = win;
+  win.center();
   win.on("page-title-updated", (e) => e.preventDefault());
 
-  // Tampilkan setelah siap + maximize (BUKAN fullscreen)
   win.once("ready-to-show", () => {
-    win.maximize();
     win.show();
-
-    if (app.isPackaged) {
-      setTimeout(() => {
-        autoUpdater.checkForUpdates();
-      }, 3000);
-    }
   });
 
-  // CSP injected ini menimpa CSP meta di index.html. Karena backend kini
-  // berjalan pada port dinamis (child_process), src 'self' saja akan memblokir
-  // semua request http://127.0.0.1:<port>. Gunakan wildcard origin untuk host lokal.
-  // Catatan: tidak ada lagi servis localhost statis — hanya child_process.
+  // Backend memakai port dinamis, jadi CSP perlu mengizinkan koneksi ke localhost.
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
@@ -535,75 +544,9 @@ async function createWindow() {
     });
   });
 
-  // Backend sudah dipastikan siap oleh startPythonBackend() sebelum jendela dibuat.
-  // Health check ulang di sini hanya sebagai penjaga (guard) terakhir.
-  try {
-    writeAppLog(
-      "info",
-      "frontend-main",
-      "Verifikasi akhir kesiapan backend child_process...",
-    );
-    const backendBaseUrl = getBackendBaseUrl();
-    if (!backendBaseUrl) {
-      throw backendStartupError || new Error("Backend belum siap.");
-    }
-    await waitForBackend(`${backendBaseUrl}/health`, 5000);
-    writeAppLog("info", "frontend-main", `Backend siap, memuat UI renderer`);
-  } catch (e) {
-    backendStartupError = e;
-    writeAppLog(
-      "error",
-      "frontend-main",
-      `Backend gagal start: ${e.message || e}`,
-    );
-    const msg = String((e && e.message) || e).replace(/["'<>]/g, "");
-    win.loadURL(
-      "data:text/html;charset=utf-8," +
-        encodeURIComponent(
-          `<html><body style="font-family:sans-serif;padding:40px;">` +
-            `<h2>Backend gagal berjalan</h2><p>${msg}</p>` +
-            `<p>Layanan REST hanya tersedia lewat child_process dengan port dinamis — servis localhost statis sudah dinonaktifkan.</p>` +
-            `<p>Periksa app.log (${APP_LOG_PATH}) dan pastikan Python/backend terinstall dengan benar.</p>` +
-            `</body></html>`,
-        ),
-    );
-    return;
-  }
-
-  const isDev = !app.isPackaged;
-  if (isDev) {
-    // Vite dev server HANYA untuk pengembangan frontend (bukan servis backend).
-    // Build produksi memakai loadFile (file://) tanpa server HTTP apa pun.
-    writeAppLog(
-      "info",
-      "frontend-main",
-      "Mode dev: memuat renderer dari Vite (http://localhost:5173)",
-    );
-    win.loadURL("http://localhost:5173");
-    win.webContents.openDevTools();
-  } else {
-    const indexPath = path.join(__dirname, "dist", "index.html");
-    writeAppLog(
-      "info",
-      "frontend-main",
-      `Production: memuat renderer dari file ${indexPath}`,
-    );
-    win
-      .loadFile(indexPath)
-      .catch((e) =>
-        writeAppLog(
-          "error",
-          "frontend-main",
-          `Gagal memuat index.html: ${e.message || e}`,
-        ),
-      );
-  }
-
-  // Tangkap error runtime & console dari renderer agar ikut tercatat ke app.log
   win.webContents.on(
     "console-message",
     (_event, level, message, line, sourceId) => {
-      // level: 0=log/debug, 1=info, 2=warning, 3=error
       const lvl = level >= 3 ? "error" : level === 2 ? "warn" : "info";
       writeAppLog(lvl, "frontend-renderer", `${message} (${sourceId}:${line})`);
     },
@@ -632,6 +575,109 @@ async function createWindow() {
       `Preload error (${preloadPath}): ${error.message || error}`,
     );
   });
+
+  const startupPath = getStartupPagePath();
+  writeAppLog(
+    "info",
+    "frontend-main",
+    `Memuat layar startup dari ${startupPath}`,
+  );
+  await win.loadFile(startupPath);
+  return win;
+}
+
+async function loadMainRenderer(win) {
+  try {
+    writeAppLog(
+      "info",
+      "frontend-main",
+      "Verifikasi akhir kesiapan backend child_process...",
+    );
+    const backendBaseUrl = getBackendBaseUrl();
+    if (!backendBaseUrl) {
+      throw backendStartupError || new Error("Backend belum siap.");
+    }
+    setStartupStatus(
+      "Memeriksa kesiapan layanan",
+      "Memastikan database dan backend siap digunakan.",
+    );
+    await waitForBackend(`${backendBaseUrl}/health`, 5000);
+    writeAppLog("info", "frontend-main", `Backend siap, memuat UI renderer`);
+  } catch (e) {
+    backendStartupError = e;
+    writeAppLog(
+      "error",
+      "frontend-main",
+      `Backend gagal start: ${e.message || e}`,
+    );
+    setStartupStatus(
+      "Backend gagal dijalankan",
+      `${e.message || e}\n\nPeriksa log aplikasi: ${APP_LOG_PATH}`,
+      "error",
+    );
+    return;
+  }
+
+  setStartupStatus(
+    "Membuka aplikasi",
+    "Layanan siap. Memuat menu dan data aplikasi.",
+  );
+  win.setResizable(true);
+  win.maximize();
+
+  const isDev = !app.isPackaged;
+  try {
+    if (isDev) {
+      // Vite hanya dipakai untuk pengembangan; paket produksi memuat file lokal.
+      writeAppLog(
+        "info",
+        "frontend-main",
+        "Mode dev: memuat renderer dari Vite (http://localhost:5173)",
+      );
+      await win.loadURL("http://localhost:5173");
+      win.webContents.openDevTools();
+    } else {
+      const indexPath = path.join(__dirname, "dist", "index.html");
+      writeAppLog(
+        "info",
+        "frontend-main",
+        `Production: memuat renderer dari file ${indexPath}`,
+      );
+      await win.loadFile(indexPath);
+    }
+  } catch (e) {
+    writeAppLog(
+      "error",
+      "frontend-main",
+      `Gagal memuat tampilan utama: ${e.message || e}`,
+    );
+    try {
+      await win.loadFile(getStartupPagePath());
+    } catch (startupError) {
+      writeAppLog(
+        "error",
+        "frontend-main",
+        `Gagal menampilkan layar error startup: ${startupError.message || startupError}`,
+      );
+      dialog.showErrorBox(
+        "Aplikasi SPJ BOSP gagal dimulai",
+        `Tampilan utama dan layar status tidak dapat dimuat.\n\nPeriksa log aplikasi: ${APP_LOG_PATH}`,
+      );
+      return;
+    }
+    setStartupStatus(
+      "Tampilan utama gagal dimuat",
+      `${e.message || e}\n\nPeriksa log aplikasi: ${APP_LOG_PATH}`,
+      "error",
+    );
+    return;
+  }
+
+  if (app.isPackaged) {
+    setTimeout(() => {
+      autoUpdater.checkForUpdates();
+    }, 3000);
+  }
 }
 
 /* ===================== UPDATER EVENTS (IPC) ===================== */
@@ -1325,10 +1371,33 @@ app.whenReady().then(async () => {
     });
   });
 
-  // Backend WAJIB siap sebagai child_process (port dinamis) sebelum jendela
-  // dibuat. Tidak ada servis localhost statis untuk diandalkan.
+  let startupWindow;
   try {
+    startupWindow = await createWindow();
+  } catch (e) {
+    writeAppLog(
+      "error",
+      "frontend-main",
+      `Gagal memuat layar startup: ${e.message || e}`,
+    );
+    dialog.showErrorBox(
+      "Aplikasi SPJ BOSP gagal dimulai",
+      `Layar startup tidak dapat dimuat.\n\nPeriksa instalasi aplikasi dan log: ${APP_LOG_PATH}`,
+    );
+    app.quit();
+    return;
+  }
+
+  try {
+    setStartupStatus(
+      "Menyiapkan keamanan data",
+      "Memuat pengaturan keamanan untuk database lokal.",
+    );
     initializeBackendSecurity();
+    setStartupStatus(
+      "Menyiapkan database lokal",
+      "Memeriksa database dan menjalankan layanan aplikasi. Pembukaan pertama bisa memerlukan waktu lebih lama.",
+    );
     await startPythonBackend();
   } catch (e) {
     backendStartupError = e;
@@ -1338,7 +1407,9 @@ app.whenReady().then(async () => {
       `Gagal memulai backend child_process: ${e.message || e}`,
     );
   }
-  if (!isQuitting) createWindow();
+  if (!isQuitting && startupWindow) {
+    await loadMainRenderer(startupWindow);
+  }
 });
 
 app.on("before-quit", (event) => {

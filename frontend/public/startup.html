@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Memulai Aplikasi SPJ BOSP</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI Variable Text", "Segoe UI", Arial, sans-serif;
+        color: #1e293b;
+        background: #eef2f7;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        padding: 28px;
+        place-items: center;
+      }
+
+      main {
+        width: 100%;
+        max-width: 430px;
+        text-align: center;
+      }
+
+      .brand {
+        margin-bottom: 30px;
+        color: #1e293b;
+        font-size: 15px;
+        font-weight: 650;
+        letter-spacing: 0.01em;
+      }
+
+      .indicator {
+        display: grid;
+        width: 44px;
+        height: 44px;
+        margin: 0 auto 20px;
+        place-items: center;
+      }
+
+      .spinner {
+        width: 36px;
+        height: 36px;
+        border: 3px solid #cbd5e1;
+        border-top-color: #2563eb;
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+
+      .error-icon {
+        display: grid;
+        width: 36px;
+        height: 36px;
+        place-items: center;
+        border: 2px solid #dc2626;
+        border-radius: 50%;
+        color: #dc2626;
+        font-size: 20px;
+        font-weight: 600;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 600;
+        line-height: 1.4;
+      }
+
+      #startup-detail {
+        max-height: 100px;
+        margin: 10px 0 0;
+        overflow: auto;
+        color: #64748b;
+        font-size: 13px;
+        line-height: 1.55;
+        white-space: pre-line;
+      }
+
+      #startup-hint {
+        margin: 20px 0 0;
+        color: #64748b;
+        font-size: 12px;
+      }
+
+      [data-state="error"] #startup-detail {
+        color: #991b1b;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .spinner {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main role="status" aria-live="polite" aria-busy="true">
+      <div class="brand">Aplikasi SPJ BOSP</div>
+      <div class="indicator">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="error-icon" aria-hidden="true" hidden>!</span>
+      </div>
+      <h1 id="startup-title">Menyiapkan aplikasi</h1>
+      <p id="startup-detail">
+        Memeriksa database lokal dan memulai layanan aplikasi.
+      </p>
+      <p id="startup-hint">Jangan tutup aplikasi selama proses ini berlangsung.</p>
+    </main>
+    <script>
+      const main = document.querySelector("main");
+      const spinner = document.querySelector(".spinner");
+      const errorIcon = document.querySelector(".error-icon");
+
+      if (window.electronAPI?.onStartupStatus) {
+        window.electronAPI.onStartupStatus((status) => {
+          if (!status || typeof status.title !== "string") return;
+
+          const isError = status.state === "error";
+          document.getElementById("startup-title").textContent = status.title;
+          document.getElementById("startup-detail").textContent =
+            typeof status.detail === "string" ? status.detail : "";
+          document.getElementById("startup-hint").hidden = isError;
+          main.dataset.state = isError ? "error" : "loading";
+          main.setAttribute("aria-busy", String(!isError));
+          spinner.hidden = isError;
+          errorIcon.hidden = !isError;
+        });
+      }
+    </script>
+  </body>
+</html>

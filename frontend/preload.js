@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("electronAPI", {
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
   isDev: () => ipcRenderer.invoke("is-dev"),
+  onStartupStatus: listener =>
+    ipcRenderer.on("startup-status", (_event, status) => listener(status)),
 
   // BUGFIX: backend sekarang child_process dengan port dinamis — renderer
   // tidak boleh hardcode http://127.0.0.1:8000 lagi. Ambil base URL dari main process.

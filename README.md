@@ -275,7 +275,7 @@ Skrip build menjalankan PyInstaller untuk backend Python 3.10 64-bit, build fron
 
 Sertifikat code-signing tidak diwajibkan untuk build maupun update Windows. Installer dan update tanpa tanda tangan dapat digunakan, tetapi Windows mungkin menampilkan peringatan penerbit tidak dikenal dan aplikasi tidak memverifikasi tanda tangan publisher pada update. Unduh rilis hanya dari sumber resmi proyek dan jangan jalankan installer yang sumbernya tidak dapat diverifikasi.
 
-File `.env` pengembangan tidak disertakan dalam paket backend. Saat aplikasi Electron pertama kali berjalan, kunci database dibuat dan disimpan menggunakan penyimpanan aman sistem operasi. Pada pembaruan, data SQLite lama, backup migrasi, serta file lampiran lama dipindahkan secara otomatis tanpa mengubah isi datanya; aplikasi membuat backup database terenkripsi sebelum mengganti database utama. Jangan hapus file backup migrasi secara manual sebelum aplikasi berhasil dibuka.
+File `.env` pengembangan tidak disertakan dalam paket backend. Saat aplikasi Electron pertama kali berjalan, kunci database dibuat dan disimpan menggunakan penyimpanan aman sistem operasi. Pada pembaruan, data SQLite lama, backup migrasi, serta file lampiran lama dipindahkan secara otomatis tanpa mengubah isi datanya; aplikasi membuat backup database terenkripsi sebelum mengganti database utama. Proses enkripsi database besar dapat memerlukan beberapa menit, jadi biarkan aplikasi tetap terbuka dan jangan hentikan proses backend. Jangan hapus file backup migrasi secara manual sebelum aplikasi berhasil dibuka.
 
 ### Tes
 

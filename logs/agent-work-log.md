@@ -786,3 +786,14 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Catatan:** versi `frontend/package.json` terbaca `1.4.9` saat validasi; field versi dipertahankan dan tidak diubah sebagai bagian perubahan signing.
 - **Validasi:** build installer NSIS tanpa sertifikat berhasil ke folder sementara; `Get-AuthenticodeSignature` menyatakan installer dan executable `NotSigned`; output sementara dibersihkan; `git diff --check` lulus.
 - **Status:** BERHASIL.
+
+## 2026-12-16 22:45:56 +07:00
+
+- **Jenis pekerjaan:** investigasi kegagalan startup backend dan perbaikan batas waktu/log diagnostik.
+- **File terdampak:**
+  - `frontend/index.js:163, 272-300, 372-418, 425-470, 540-557, 1330-1340` — perpanjang startup backend hingga 5 menit, laporkan proses yang masih inisialisasi, simpan output child saat gagal, hentikan retry berulang saat proses masih hidup, dan tampilkan error awal alih-alih `Invalid URL`.
+  - `README.md:278` — ingatkan bahwa enkripsi database besar dapat memerlukan beberapa menit dan aplikasi jangan dihentikan.
+  - `logs/agent-work-log.md:790-799` — catatan hasil investigasi.
+- **Temuan:** log pengguna menunjukkan backend dihentikan setelah health check 20 detik; enkripsi database dijalankan saat import sebelum logger backend aktif (`backend/database.py:192-210`). Executable terpasang berhasil mencapai `/health` dengan database uji terisolasi, sehingga penyebab spesifik pada database/kunci pengguna belum terkonfirmasi.
+- **Validasi:** `node --check frontend/index.js`, `git diff --check`, dan packaging Windows `--dir` berhasil; uji executable terpasang pada data sementara memberi `/health` 200; output sementara dibersihkan. Database pengguna tidak dibaca atau diubah.
+- **Status:** GAGAL untuk memastikan pemulihan pada database pengguna; perubahan diagnostik dan timeout sudah diterapkan, tetapi perlu diuji pada instalasi/data pengguna.

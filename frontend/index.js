@@ -160,6 +160,7 @@ app.on("quit", killBackendSync);
 let backendPort = 0;
 let backendApiToken = "";
 let databaseEncryptionKey = "";
+let backendStartupError = null;
 
 const net = require("net");
 
@@ -272,8 +273,28 @@ function waitForBackend(url, timeout = 20000) {
   // Ulangi health check sampai backend menjawab atau batas waktu terlampaui.
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    let lastWaitLog = 0;
 
     const check = () => {
+      if (pyProcess && pyProcess.exitCode !== null) {
+        reject(
+          new Error(
+            `Backend child_process berhenti sebelum siap (code=${pyProcess.exitCode})`,
+          ),
+        );
+        return;
+      }
+
+      const elapsed = Date.now() - start;
+      if (elapsed - lastWaitLog >= 30000) {
+        lastWaitLog = elapsed;
+        writeAppLog(
+          "info",
+          "frontend-main",
+          `Backend masih inisialisasi; health check belum siap (${Math.floor(elapsed / 1000)} detik).`,
+        );
+      }
+
       let settled = false;
       const req = http.get(url, (res) => {
         res.resume();
@@ -348,6 +369,9 @@ async function spawnBackendOnPort(port) {
     ? spawn(pythonCmd, [pyPath], { env, stdio: "pipe", detached: false })
     : spawn(pyPath, [], { env, stdio: "pipe", detached: false });
 
+  let backendStdoutTail = "";
+  let backendStderrTail = "";
+
   pyProcess.on("error", (err) => {
     writeAppLog(
       "error",
@@ -366,25 +390,39 @@ async function spawnBackendOnPort(port) {
     );
   });
 
+  pyProcess.on("close", (code) => {
+    if (code === 0) return;
+    const output = [
+      backendStdoutTail && `stdout:\n${backendStdoutTail}`,
+      backendStderrTail && `stderr:\n${backendStderrTail}`,
+    ].filter(Boolean);
+    if (output.length) {
+      writeAppLog("error", "backend-child-output", output.join("\n"));
+    }
+  });
+
   // stdout/stderr pipe WAJIB dikonsumsi di dev maupun production supaya pipe
   // tidak penuh dan proses Python tidak terblokir. Karena backend sudah
   // mencatat semuanya ke app.log (logging + tee stdout/stderr), di sini pipe
   // hanya diteruskan ke konsol untuk debugging — bukan sebagai sumber log.
   if (pyProcess.stdout) {
-    pyProcess.stdout.on("data", (data) =>
-      console.log(`[backend] ${data.toString()}`),
-    );
+    pyProcess.stdout.on("data", (data) => {
+      backendStdoutTail = `${backendStdoutTail}${data.toString()}`.slice(-12000);
+      console.log(`[backend] ${data.toString()}`);
+    });
   }
   if (pyProcess.stderr) {
-    pyProcess.stderr.on("data", (data) =>
-      console.error(`[backend] ${data.toString()}`),
-    );
+    pyProcess.stderr.on("data", (data) => {
+      backendStderrTail = `${backendStderrTail}${data.toString()}`.slice(-12000);
+      console.error(`[backend] ${data.toString()}`);
+    });
   }
 }
 
 async function startPythonBackend() {
   // Ulangi pemilihan port dan startup jika backend gagal mencapai health endpoint.
   const MAX_PORT_ATTEMPTS = 3;
+  const BACKEND_STARTUP_TIMEOUT_MS = 5 * 60 * 1000;
 
   for (let attempt = 1; attempt <= MAX_PORT_ATTEMPTS; attempt++) {
     if (isQuitting) {
@@ -406,7 +444,10 @@ async function startPythonBackend() {
     await spawnBackendOnPort(port);
 
     try {
-      await waitForBackend(`${getBackendBaseUrl()}/health`, 20000);
+      await waitForBackend(
+        `${getBackendBaseUrl()}/health`,
+        BACKEND_STARTUP_TIMEOUT_MS,
+      );
       writeAppLog(
         "info",
         "frontend-main",
@@ -414,12 +455,18 @@ async function startPythonBackend() {
       );
       return;
     } catch (e) {
+      const backendStillRunning = pyProcess && pyProcess.exitCode === null;
       writeAppLog(
         "error",
         "frontend-main",
         `Backend tidak siap pada port ${port} (percobaan ${attempt}/${MAX_PORT_ATTEMPTS}): ${e.message || e}. Detail penyebab ada di app.log (output child_process).`,
       );
       await stopBackend();
+      if (backendStillRunning) {
+        throw new Error(
+          "Backend masih berjalan tetapi belum siap setelah 5 menit. Periksa output backend di app.log.",
+        );
+      }
     }
   }
 
@@ -496,9 +543,14 @@ async function createWindow() {
       "frontend-main",
       "Verifikasi akhir kesiapan backend child_process...",
     );
-    await waitForBackend(`${getBackendBaseUrl()}/health`, 5000);
+    const backendBaseUrl = getBackendBaseUrl();
+    if (!backendBaseUrl) {
+      throw backendStartupError || new Error("Backend belum siap.");
+    }
+    await waitForBackend(`${backendBaseUrl}/health`, 5000);
     writeAppLog("info", "frontend-main", `Backend siap, memuat UI renderer`);
   } catch (e) {
+    backendStartupError = e;
     writeAppLog(
       "error",
       "frontend-main",
@@ -1279,6 +1331,7 @@ app.whenReady().then(async () => {
     initializeBackendSecurity();
     await startPythonBackend();
   } catch (e) {
+    backendStartupError = e;
     writeAppLog(
       "error",
       "frontend-main",

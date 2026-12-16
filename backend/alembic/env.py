@@ -3,13 +3,13 @@ import sys
 from pathlib import Path
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import pool
 
 # Menambahkan path backend agar bisa import database.py
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 # Import DATABASE_URL dan Base
-from database import Base, DATABASE_URL
+from database import Base, DATABASE_URL, create_sync_database_engine
 
 config = context.config
 
@@ -41,7 +41,7 @@ def run_migrations_online() -> None:
     sync_database_url = str(DATABASE_URL).replace(
         "sqlite+aiosqlite:///", "sqlite:///"
     )
-    migration_engine = create_engine(
+    migration_engine = create_sync_database_engine(
         sync_database_url,
         poolclass=pool.NullPool,
     )

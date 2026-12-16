@@ -55,7 +55,9 @@
         }
       ],
       "icon": "assets/logo.png",
-      "artifactName": "Installer_Aplikasi-SPJ_${arch}_v${version}.${ext}"
+      "artifactName": "Installer_Aplikasi-SPJ_${arch}_v${version}.${ext}",
+      "forceCodeSigning": true,
+      "verifyUpdateCodeSignature": true
     },
     "nsis": {
       "oneClick": false,

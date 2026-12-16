@@ -733,3 +733,36 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Sumber yang ditinjau:** keseluruhan struktur `frontend/src/app.js` untuk pemetaan aksi/menu; bagian antarmuka utama di `frontend/src/app.js:1520-1868, 2980-3190, 6443-6582, 8722-9100, 9334-9670, 12197-12912`. File aplikasi tidak diubah.
 - **Validasi:** cocokkan deskripsi dengan label dan aksi UI; pemeriksaan tautan internal README dan `git diff --check` lulus. Tes aplikasi tidak dijalankan karena tidak ada kode aplikasi yang diubah.
 - **Status:** BERHASIL.
+
+## 2026-12-16 21:55:04 +07:00
+
+- **Jenis pekerjaan:** perbaikan keamanan autentikasi API, enkripsi data lokal, dan verifikasi code-signing.
+- **File terdampak:**
+  - `README.md:276` — dokumentasikan syarat sertifikat code-signing dan variabel lingkungan build.
+  - `backend/alembic/env.py:11-12, 39-48` — gunakan URL/koneksi sinkron yang menerapkan kunci SQLCipher pada migrasi.
+  - `backend/budget_scope_migration.py:112-135, 285-315` — gunakan koneksi berkunci serta backup terenkripsi untuk migrasi cakupan anggaran.
+  - `backend/check_schema.py:4, 14` — buka database pemeriksaan melalui helper koneksi berkunci.
+  - `backend/database.py:23-32, 68-110, 112-210, 212-229` — wajibkan kunci, enkripsi database lama dengan verifikasi dan backup, serta terapkan SQLCipher pada koneksi SQLAlchemy.
+  - `backend/main.py:181-256, 288-330, 450-540` — migrasikan lampiran ke database terenkripsi, batasi CORS, dan wajibkan bearer token untuk API serta unggahan.
+  - `backend/main.spec:30-34` dan `backend/requirements.txt:21` — sertakan driver SQLCipher pada executable Windows.
+  - `backend/models.py:99-110` — arsipkan unggahan lama yang tak lagi direferensikan dalam tabel terenkripsi.
+  - `backend/tests/conftest.py:1-6` — sediakan autentikasi uji dan isolasi mode database plaintext untuk tes.
+  - `backend/tests/test_database_encryption.py:14-55` — uji enkripsi, backup, integritas, dan koneksi SQLCipher.
+  - `backend/tests/test_upload_encryption_migration.py:10-60` — uji migrasi lampiran lama.
+  - `backend/tests/test_budget_scope_migration.py:260-275` — uji backup terenkripsi pada migrasi anggaran.
+  - `backend/tests/test_spj_json_flow.py:164-194, 1418-1419` — uji autentikasi/CORS dan isolasi environment simulasi frozen.
+  - `frontend/index.js:332-336, 646-651, 1072-1094` — buat token per startup, simpan kunci melalui `safeStorage`, dan salurkan rahasia ke backend melalui proses tepercaya.
+  - `frontend/preload.js:10` dan `frontend/src/app.js:153, 237-280` — berikan token lewat IPC terbatas dan kirim bearer token untuk permintaan API.
+  - `frontend/package.json:59-60` — wajibkan code-signing dan verifikasi tanda tangan updater.
+  - `logs/agent-work-log.md:737-759` — catatan hasil pekerjaan ini.
+- **Validasi:** `py -3.10 -m pytest backend\\tests -q` lulus (75 passed, satu peringatan deprecation PyPDF2); runtime executable lulus `/health` (200), API tanpa token (401), token valid (404 untuk rute uji yang tidak ada), serta pemeriksaan SQLCipher (`integrity_check=ok`, 15 tabel); proses dan direktori uji sementara dibersihkan; `git diff --check` lulus. Build Vite dan PyInstaller sebelumnya berhasil. Installer Windows belum dapat dibuat karena sertifikat code-signing belum disediakan; kegagalan ini memang diwajibkan oleh `forceCodeSigning`.
+- **Status:** BERHASIL untuk perubahan keamanan; pembuatan installer menunggu sertifikat code-signing yang valid.
+
+## 2026-12-16 21:59:55 +07:00
+
+- **Jenis pekerjaan:** investigasi dan panduan pemulihan database lama serta pengadaan sertifikat code-signing.
+- **File aplikasi:** tidak ada yang diubah.
+- `logs/agent-work-log.md:761-768` — catatan hasil konsultasi.
+- **Sumber yang ditinjau:** `backend/database.py:112-210`, `frontend/index.js:1066-1094`, `README.md:268-280`, dan `frontend/package.json:48-66`.
+- **Validasi:** inspeksi read-only; tidak menjalankan tes karena tidak ada perubahan aplikasi.
+- **Status:** BERHASIL.

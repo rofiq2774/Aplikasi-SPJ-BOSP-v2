@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
 from budget_scope_migration import migrate_duplicate_budget_scopes
-from database import Base
+from database import Base, connect_database, encrypt_database_file
 from models import (
     DraftRkasItem,
     Kwitansi,
@@ -156,6 +157,8 @@ def _create_database(path, *, same_pagu=True):
         )
         session.commit()
 
+    engine.dispose()
+
 
 def test_migration_backs_up_new_scope_and_reassigns_old_rows(tmp_path):
     db_path = tmp_path / "application.db"
@@ -252,3 +255,24 @@ def test_migration_rolls_back_if_reassignment_fails(tmp_path):
         assert {
             row.budget_id for row in session.scalars(select(Transaksi)).all()
         } == {OLD_BUDGET_ID, NEW_BUDGET_ID}
+
+
+def test_encrypted_budget_migration_keeps_its_backup_encrypted(tmp_path):
+    db_path = tmp_path / "application.db"
+    _create_database(db_path)
+    key = "c" * 64
+    assert encrypt_database_file(db_path, key)
+
+    results = migrate_duplicate_budget_scopes(db_path, database_key=key)
+
+    assert len(results) == 1
+    backups = list(tmp_path.glob("application.before_budget_id_migration_*.db"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes()[:16] != b"SQLite format 3\x00"
+    with closing(connect_database(db_path, key=key)) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM transaksi WHERE budget_id = ?",
+            (NEW_BUDGET_ID,),
+        ).fetchone()[0] == 1
+    with closing(connect_database(backups[0], key=key)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM transaksi").fetchone()[0] == 2

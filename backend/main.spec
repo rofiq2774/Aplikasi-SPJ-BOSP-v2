@@ -18,7 +18,6 @@ a = Analysis(
         # Menambahkan folder alembic dan filenya ke dalam EXE
         ('alembic', 'alembic'),
         ('alembic.ini', '.'),
-        ('.env', '.'),
     ] + tz_datas,
     hiddenimports=[
         'uvicorn.logging',
@@ -31,6 +30,8 @@ a = Analysis(
         'uvicorn.lifespan.on',
         'asgiref',
         'aiosqlite', 
+        'sqlcipher3',
+        'sqlcipher3.dbapi2',
         'greenlet', 
         'reportlab.graphics.barcode.code128', 
         'reportlab.graphics.barcode.code39', 

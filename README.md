@@ -214,6 +214,7 @@ Untuk membuat gambar pendukung, buka **Lengkapi/Edit** pada Daftar SPJ lalu teka
 - Database ARKAS adalah sumber data yang dibaca saat sinkronisasi. Aplikasi menyimpan data yang dipilih ke database aplikasi dan tidak mengubah database ARKAS.
 - Periksa tahun, sumber dana, dan anggaran sebelum sinkronisasi. Pilihan **Reset semua data** mengganti BKU dan SPJ pada konteks tersebut; ekspor atau simpan salinan data penting sebelum menjalankannya.
 - Data lama yang tidak memiliki informasi tahun/sumber dana/anggaran dapat tampil pada pilihan **Belum ditentukan** jika pilihan tersebut tersedia.
+- Database aplikasi dan lampiran lokal pada versi desktop dienkripsi saat tersimpan. Kunci dilindungi penyimpanan aman sistem operasi dan terikat pada profil pengguna Windows; menyalin file database saja ke komputer atau akun lain tidak cukup untuk membukanya.
 - Data hasil sinkronisasi dan dokumen tetap perlu diperiksa terhadap bukti sumber serta aturan pelaporan yang berlaku. Aplikasi bukan pengganti ARKAS atau sistem pelaporan resmi.
 
 ## Panduan Pengembang
@@ -271,6 +272,10 @@ npm run build
 ```
 
 Skrip build menjalankan PyInstaller untuk backend Python 3.10 64-bit, build frontend, lalu membuat paket Electron. Konfigurasi dan lokasi output ditentukan oleh skrip serta konfigurasi proyek.
+
+Installer Windows hanya dibuat jika tersedia sertifikat code-signing yang valid. Sediakan sertifikat melalui `WIN_CSC_LINK` atau `CSC_LINK`, dan kata sandinya melalui `WIN_CSC_KEY_PASSWORD` atau `CSC_KEY_PASSWORD` pada lingkungan build yang aman. Jangan menyimpan file sertifikat maupun kata sandinya di repository. Build tanpa sertifikat sengaja gagal agar installer yang tidak bertanda tangan tidak terbit; verifikasi tanda tangan pembaruan juga diaktifkan.
+
+File `.env` pengembangan tidak disertakan dalam paket backend. Saat aplikasi Electron pertama kali berjalan, kunci database dibuat dan disimpan menggunakan penyimpanan aman sistem operasi. Pada pembaruan, data SQLite lama, backup migrasi, serta file lampiran lama dipindahkan secara otomatis tanpa mengubah isi datanya; aplikasi membuat backup database terenkripsi sebelum mengganti database utama. Jangan hapus file backup migrasi secara manual sebelum aplikasi berhasil dibuka.
 
 ### Tes
 

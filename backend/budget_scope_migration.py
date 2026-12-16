@@ -2,6 +2,7 @@ import logging
 import math
 import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -108,7 +109,17 @@ def _find_migrations(connection):
     return find_duplicate_budget_scope_migrations(contexts)
 
 
-def _create_backup(db_path):
+def _connect(db_path, database_key):
+    if database_key:
+        from database import connect_database
+
+        return connect_database(db_path, key=database_key, timeout=30)
+    connection = sqlite3.connect(str(db_path), timeout=30)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _create_backup(db_path, database_key=None):
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     suffix = 0
     while True:
@@ -120,8 +131,8 @@ def _create_backup(db_path):
             break
         suffix += 1
 
-    with sqlite3.connect(str(db_path), timeout=30) as source:
-        with sqlite3.connect(str(backup_path), timeout=30) as destination:
+    with closing(_connect(db_path, database_key)) as source:
+        with closing(_connect(backup_path, database_key)) as destination:
             source.backup(destination)
             result = destination.execute("PRAGMA integrity_check").fetchone()[0]
             if result != "ok":
@@ -271,14 +282,13 @@ def _migrate_scope(connection, migration):
     }
 
 
-def migrate_duplicate_budget_scopes(db_path):
+def migrate_duplicate_budget_scopes(db_path, database_key=None):
     db_path = Path(db_path)
     if not db_path.exists():
         logger.info("Migrasi ID anggaran dilewati; database belum ada: %s", db_path)
         return []
 
-    with sqlite3.connect(str(db_path), timeout=30) as connection:
-        connection.row_factory = sqlite3.Row
+    with closing(_connect(db_path, database_key)) as connection:
         tables = {
             row["name"]
             for row in connection.execute(
@@ -300,10 +310,9 @@ def migrate_duplicate_budget_scopes(db_path):
         logger.info("Tidak ada konteks ID anggaran yang memenuhi syarat migrasi.")
         return []
 
-    backup_path = _create_backup(db_path)
+    backup_path = _create_backup(db_path, database_key)
     results = []
-    with sqlite3.connect(str(db_path), timeout=30) as connection:
-        connection.row_factory = sqlite3.Row
+    with closing(_connect(db_path, database_key)) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
         if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
             raise RuntimeError("Foreign key SQLite tidak dapat diaktifkan.")

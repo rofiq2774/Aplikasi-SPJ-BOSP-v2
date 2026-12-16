@@ -18,3 +18,4 @@ alembic
 Pillow
 PyPDF2
 pydantic
+sqlcipher3-wheels==0.5.7

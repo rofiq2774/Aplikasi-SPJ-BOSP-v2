@@ -48,6 +48,15 @@ def spj_client(tmp_path, monkeypatch):
 
     import main
 
+    upload_dir = tmp_path / "uploads"
+    monkeypatch.setattr(main, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(main, "DB_PATH", db_file)
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setattr(main, "AsyncSessionLocal", maker)
+    monkeypatch.setattr(main, "UPLOAD_DIR", upload_dir)
+    monkeypatch.setattr(main, "UPLOAD_LOGO_DIR", upload_dir / "logos")
+    monkeypatch.setattr(main, "UPLOAD_KWITANSI_DIR", upload_dir / "kwitansi")
+
     async def _get_db_override():
         async with maker() as session:
             yield session
@@ -55,7 +64,11 @@ def spj_client(tmp_path, monkeypatch):
     main.app.dependency_overrides[main.get_db] = _get_db_override
     # jangan jalankan startup penuh (alembic/create_all pada DB produksi)
     monkeypatch.setattr(main, "run_migrations", lambda force=False: None)
-    monkeypatch.setattr(main, "migrate_duplicate_budget_scopes", lambda path: [])
+    monkeypatch.setattr(
+        main,
+        "migrate_duplicate_budget_scopes",
+        lambda path, database_key=None: [],
+    )
 
     from database import Base
     from models import (
@@ -137,11 +150,47 @@ def spj_client(tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    with TestClient(main.app) as c:
+    with TestClient(
+        main.app,
+        headers={"Authorization": "Bearer test-api-token"},
+    ) as c:
         c.test_session_maker = maker
+        c.test_upload_dir = main.UPLOAD_KWITANSI_DIR
         yield c
 
     main.app.dependency_overrides.clear()
+
+
+def test_api_requires_backend_bearer_token(spj_client):
+    response = spj_client.get(
+        "/api/kwitansi/1",
+        headers={"Authorization": "Bearer invalid-token"},
+    )
+    assert response.status_code == 401
+    assert spj_client.get("/health").status_code == 200
+
+
+def test_cors_allows_electron_preflight_but_rejects_remote_origins(spj_client):
+    preflight = spj_client.options(
+        "/api/kwitansi/1",
+        headers={
+            "Origin": "null",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "null"
+
+    rejected = spj_client.options(
+        "/api/kwitansi/1",
+        headers={
+            "Origin": "https://untrusted.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert rejected.status_code == 400
 
 
 def test_manual_kwitansi_supports_account_code_per_detail_row(spj_client):
@@ -771,6 +820,12 @@ def test_sewa_type_and_vehicle_stnk_photo_are_persisted(spj_client):
     assert spj_data["sections"]["bast"]["status"] == "skip"
     assert spj_data["sections"]["rab"]["status"] == "skip"
     assert spj_data["lampiran_foto"]["kendaraan_stnk"]
+    stored_photo = spj_data["lampiran_foto"]["kendaraan_stnk"][0]
+    assert stored_photo["path"].startswith("data:image/png;base64,")
+    assert list((spj_client.test_upload_dir / "1").iterdir()) == []
+
+    delete_response = spj_client.delete("/api/kwitansi/1/foto/0")
+    assert delete_response.status_code == 200
 
 
 def test_kwitansi_section_has_no_kop_metadata(spj_client):
@@ -853,8 +908,10 @@ def test_generate_ai_image_uses_huggingface_router(spj_client, monkeypatch, tmp_
     assert options["headers"]["Authorization"] == "Bearer test-token"
     assert options["json"]["model"] == "black-forest-labs/FLUX.1-schnell"
     assert options["json"]["size"] == "640x480"
-    saved_path = tmp_path / "1" / res.json()["data"]["path"].rsplit("/", 1)[-1]
-    assert saved_path.is_file()
+    saved_image = res.json()["data"]["path"]
+    assert saved_image.startswith("data:image/jpeg;base64,")
+    assert base64.b64decode(saved_image.split(",", 1)[1]).startswith(b"\xff\xd8")
+    assert list((tmp_path / "1").iterdir()) == []
 
 
 def test_generate_ai_image_reports_huggingface_dns_failure(spj_client, monkeypatch):
@@ -1358,6 +1415,8 @@ except Exception as e:
         if sim_frozen:
             env["SIM_FROZEN"] = "1"
             env["MEIPASS"] = str(meipass)
+            env["LOCALAPPDATA"] = str(tmp_path / "frozen-localappdata")
+            env["SPJ_DATABASE_KEY"] = "0" * 64
         else:
             env.pop("SIM_FROZEN", None)
         p = subprocess.run([sys.executable, "-c", helper_code],

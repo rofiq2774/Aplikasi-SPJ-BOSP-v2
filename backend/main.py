@@ -6,9 +6,11 @@ import io
 import json
 import logging
 import math
+import mimetypes
 import os
 import re
 import shutil
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -36,7 +38,6 @@ from fastapi import (
     HTTPException, Query, Request, UploadFile
 )
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from fpdf import FPDF
 from num2words import num2words
 from PIL import Image
@@ -53,7 +54,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.cors import CORSMiddleware
 
 # 3. Local Application Imports
-from database import BASE_DIR, DB_PATH, AsyncSessionLocal, Base, engine, get_db
+from database import (
+    BASE_DIR,
+    DB_PATH,
+    DATABASE_KEY,
+    ENCRYPTED_DATABASE_FILES,
+    AsyncSessionLocal,
+    Base,
+    connect_database,
+    create_sync_database_engine,
+    engine,
+    get_db,
+)
 from budget_scope_migration import (
     find_duplicate_budget_scope_migrations,
     migrate_duplicate_budget_scopes,
@@ -61,7 +73,7 @@ from budget_scope_migration import (
 from models import (
     DraftRkasBospRules, DraftRkasItem, IdentitasPeriode, Kwitansi, MasterBarangArkas, MasterKegiatan,
     MasterKegiatanArkas, MasterRekeningBelanja, Pengaturan, RekapPajak, RkasAnggaran,
-    RkasItem, Transaksi
+    PrivateUploadArchive, RkasItem, Transaksi
 )
 _migrated = False
 
@@ -160,6 +172,11 @@ sys.stdout = _TeeToLogStream(sys.__stdout__, "backend.stdout")
 sys.stderr = _TeeToLogStream(sys.__stderr__, "backend.stderr")
 
 logger.info(f"Log file aktif di: {log_file}")
+if ENCRYPTED_DATABASE_FILES:
+    logger.info(
+        "Database dan backup SQLite lama berhasil dienkripsi: %s file.",
+        len(ENCRYPTED_DATABASE_FILES),
+    )
 
 # ===============================
 # FASTAPI APP (with lifespan)
@@ -211,11 +228,21 @@ async def lifespan(app):
     except Exception as e:
         logger.exception("Penyelarasan kolom skema gagal: %s", e)
     try:
-        migrate_duplicate_budget_scopes(DB_PATH)
+        migrate_duplicate_budget_scopes(DB_PATH, database_key=DATABASE_KEY)
     except Exception:
         logger.exception(
             "Migrasi ID anggaran gagal; backend tidak akan melayani request."
         )
+        raise
+    try:
+        migrated_uploads = await migrate_legacy_uploads_to_database()
+        if migrated_uploads:
+            logger.info(
+                "Lampiran lama dipindahkan ke database terenkripsi: %s file.",
+                migrated_uploads,
+            )
+    except Exception:
+        logger.exception("Migrasi lampiran lama ke database terenkripsi gagal.")
         raise
     if _schema_sync_ok:
         logger.info("Database siap")
@@ -265,17 +292,61 @@ async def health_check():
 # ===============================
 # CORS
 # ===============================
-cors_origins = ["*"]
+cors_origins = [
+    "null",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "X-Requested-With"],
 )
 
 logger.info(f"CORS allow_origins={cors_origins}")
+
+
+@app.middleware("http")
+async def require_backend_token(request, call_next):
+    path = request.url.path
+    protected = (
+        path == "/api"
+        or path.startswith("/api/")
+        or path == "/uploads"
+        or path.startswith("/uploads/")
+    )
+    if not protected or request.method == "OPTIONS":
+        return await call_next(request)
+
+    expected_token = os.getenv("SPJ_API_TOKEN", "")
+    if not expected_token:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Backend API token belum dikonfigurasi."},
+        )
+
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied_token = authorization.partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not secrets.compare_digest(supplied_token, expected_token)
+    ):
+        logger.warning(
+            "Permintaan API tanpa autentikasi yang valid: %s %s",
+            request.method,
+            path,
+        )
+        return JSONResponse(
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+            content={"detail": "Autentikasi backend diperlukan."},
+        )
+    return await call_next(request)
+
 
 # ===============================
 # LOGGING SEMUA KEJADIAN HTTP (app.log wajib mencatat segalanya)
@@ -323,22 +394,150 @@ UPLOAD_LOGO_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_KWITANSI_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# ===============================
-# STATIC FILES (DENGAN CORS HEADER UNTUK RENDERER PDF)
-# ===============================
-class CORSStaticFiles(StaticFiles):
-    async def get_response(self, path: str, scope):
-        response = await super().get_response(path, scope)
-        response.headers["Access-Control-Allow-Origin"] = "*"
-        response.headers["Access-Control-Allow-Methods"] = "GET, HEAD, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "*"
-        return response
+def _legacy_upload_file(value, *, logo=False):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    if value.startswith("data:image/"):
+        return None
 
-app.mount(
-    "/uploads",
-    CORSStaticFiles(directory=str(UPLOAD_DIR)),
-    name="uploads"
-)
+    raw = value.strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urlparse(raw).path
+    candidate = Path(raw)
+    candidates = []
+    if candidate.is_absolute():
+        candidates.append(candidate)
+    else:
+        relative = raw.lstrip("/\\")
+        candidates.extend((BASE_DIR / relative, UPLOAD_DIR / relative))
+        if logo:
+            candidates.append(UPLOAD_LOGO_DIR / Path(relative).name)
+
+    upload_root = UPLOAD_DIR.resolve()
+    for path in candidates:
+        try:
+            resolved = path.resolve(strict=True)
+            if (
+                resolved.is_file()
+                and (resolved == upload_root or upload_root in resolved.parents)
+            ):
+                return resolved
+        except OSError:
+            continue
+    return None
+
+
+def _legacy_upload_data_uri(value, *, logo=False):
+    path = _legacy_upload_file(value, logo=logo)
+    if not path:
+        return None, None
+    data = path.read_bytes()
+    if not data:
+        return None, None
+    mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", path
+
+
+def image_data_uri_from_bytes(data, filename):
+    mime = mimetypes.guess_type(filename)[0] or "image/jpeg"
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+async def migrate_legacy_uploads_to_database():
+    """Move referenced legacy images into encrypted DB fields before serving."""
+    migrated_files = set()
+    archived_files = set()
+    changed = False
+
+    async with AsyncSessionLocal() as db:
+        kwitansi_rows = (await db.execute(select(Kwitansi))).scalars().all()
+        for kwitansi in kwitansi_rows:
+            photos = _foto_bukti_list(kwitansi)
+            updated_photos = []
+            photos_changed = False
+            for item in photos:
+                if isinstance(item, str):
+                    image_uri, source = _legacy_upload_data_uri(item)
+                    if image_uri:
+                        updated_photos.append(image_uri)
+                        migrated_files.add(source)
+                        photos_changed = True
+                    else:
+                        updated_photos.append(item)
+                elif isinstance(item, dict):
+                    photo = dict(item)
+                    image_uri, source = _legacy_upload_data_uri(photo.get("path"))
+                    if image_uri:
+                        photo["path"] = image_uri
+                        migrated_files.add(source)
+                        photos_changed = True
+                    updated_photos.append(photo)
+                else:
+                    updated_photos.append(item)
+            if photos_changed:
+                kwitansi.foto_bukti = json.dumps(updated_photos)
+                changed = True
+
+        for model in (Pengaturan, IdentitasPeriode):
+            rows = (await db.execute(select(model))).scalars().all()
+            for row in rows:
+                for column in ("logo_pemda", "logo_sekolah"):
+                    value = getattr(row, column, None) or ""
+                    image_uri, source = _legacy_upload_data_uri(value, logo=True)
+                    if not image_uri and not value:
+                        canonical = UPLOAD_LOGO_DIR / f"{column}"
+                        for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"):
+                            image_uri, source = _legacy_upload_data_uri(
+                                str(canonical.with_suffix(ext)),
+                                logo=True,
+                            )
+                            if image_uri:
+                                break
+                    if image_uri:
+                        setattr(row, column, image_uri)
+                        migrated_files.add(source)
+                        changed = True
+
+        upload_root = UPLOAD_DIR.resolve()
+        for path in UPLOAD_DIR.rglob("*"):
+            if not path.is_file():
+                continue
+            resolved = path.resolve(strict=True)
+            if upload_root not in resolved.parents or resolved in migrated_files:
+                continue
+            relative_path = resolved.relative_to(upload_root).as_posix()
+            archived = await db.get(PrivateUploadArchive, relative_path)
+            contents = resolved.read_bytes()
+            if archived:
+                if archived.contents != contents:
+                    raise RuntimeError(
+                        f"Archived upload differs from remaining file: {relative_path}"
+                    )
+            else:
+                db.add(
+                    PrivateUploadArchive(
+                        relative_path=relative_path,
+                        contents=contents,
+                    )
+                )
+                changed = True
+            archived_files.add(resolved)
+
+        if changed:
+            await db.commit()
+
+    for path in migrated_files | archived_files:
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise RuntimeError(
+                f"Could not remove migrated plaintext upload: {path}"
+            ) from exc
+    return len(migrated_files | archived_files)
 # ===============================
 # ROUTER API
 # ===============================
@@ -676,7 +875,7 @@ def _table_columns_safe(conn, table_name: str) -> set:
 def _sync_schema_columns() -> int:
     """Tambahkan kolom model yang belum ada di tabel SQLite. Return jumlah."""
     global _schema_sync_ok
-    from sqlalchemy import create_engine as create_sync_engine, inspect as sa_inspect, text
+    from sqlalchemy import inspect as sa_inspect, text
 
     sync_url = str(engine.url).replace("sqlite+aiosqlite:///", "sqlite:///")
     if not sync_url.startswith("sqlite"):
@@ -685,7 +884,7 @@ def _sync_schema_columns() -> int:
     added = 0
     failed = 0
     try:
-        eng = create_sync_engine(sync_url)
+        eng = create_sync_database_engine(sync_url)
     except Exception as e:
         logger.error(f"Gagal membuka engine sinkron untuk cek skema: {e}")
         return 0
@@ -865,10 +1064,9 @@ def run_migrations(force: bool = False):
         cfg.set_main_option("sqlalchemy.url", db_url)
 
         from alembic.runtime.migration import MigrationContext
-        from sqlalchemy import create_engine
         from alembic.script import ScriptDirectory
 
-        engine_sync = create_engine(db_url)
+        engine_sync = create_sync_database_engine(db_url)
         script = ScriptDirectory.from_config(cfg)
 
         with engine_sync.connect() as conn:
@@ -1388,9 +1586,11 @@ def _lampiran_foto_payload(kwitansi) -> dict:
             continue
         if not path:
             continue
-        p = resolve_foto_path(path)
-        img_src = None
-        if p and p.exists():
+        p = None
+        img_src = path if path.startswith("data:image/") else None
+        if not img_src:
+            p = resolve_foto_path(path)
+        if not img_src and p and p.exists():
             try:
                 mime = mimetypes.guess_type(str(p))[0] or "image/jpeg"
                 with open(p, "rb") as f:
@@ -1399,15 +1599,9 @@ def _lampiran_foto_payload(kwitansi) -> dict:
             except Exception as e:
                 logger.warning("Gagal encode foto bukti ke base64 (%s): %s", p, e)
 
-        if not img_src:
-            relative_path = Path(path).as_posix().lstrip("/\\")
-            if relative_path.startswith("uploads/"):
-                relative_path = relative_path[len("uploads/"):]
-            img_src = f"/uploads/{relative_path}"
-
         grouped.setdefault(jenis, []).append({
             "path": img_src,
-            "available": bool(p),
+            "available": bool(img_src),
         })
     return grouped
 
@@ -1515,9 +1709,9 @@ async def kumpulkan_data_spj(db: AsyncSession, kwitansi_id: int) -> dict:
     ident = await resolve_identitas_for_tanggal(db, getattr(kw, "tanggal", None))
 
     logo_pemda_uri = _logo_datauri_from_db(
-        ident.get("logo_pemda") or "", "logo_pemda", "")
+        ident.get("logo_pemda") or "", "logo_pemda")
     logo_sekolah_uri = _logo_datauri_from_db(
-        ident.get("logo_sekolah") or "", "logo_sekolah", "")
+        ident.get("logo_sekolah") or "", "logo_sekolah")
 
     # WIB via _zone_wib(): tahan-Windows/tahan-frozen (lihat dokstring fungsi).
     generated_at = _waktu_terbit_iso()
@@ -1804,9 +1998,9 @@ async def kumpulkan_data_spj(db: AsyncSession, kwitansi_id: int) -> dict:
     }
 
 
-def _logo_datauri_from_db(value: str, col: str, base_url: str) -> Optional[str]:
+def _logo_datauri_from_db(value: str, col: str) -> Optional[str]:
     """Konversi nilai kolom logo (base64 / nama file / URL) menjadi data URI
-    untuk preview web; fallback URL statis bila file pun tak ditemukan."""
+    untuk preview web."""
     src = load_logo_source(value or "", col=col)
     if not src:
         return None
@@ -1816,7 +2010,7 @@ def _logo_datauri_from_db(value: str, col: str, base_url: str) -> Optional[str]:
     b64 = s.split(",", 1)[1] if s.startswith("data:") else s
     if _looks_like_base64(f"data:image/jpeg;base64,{b64}"):
         return f"data:image/jpeg;base64,{b64}"
-    return f"{base_url}/uploads/logos/{Path(s).name}"
+    return None
 
 
 async def get_nama_kegiatan_from_kode(
@@ -6760,16 +6954,14 @@ async def delete_foto_kwitansi(
         foto_path = None
 
     # =========================
-    # 4. Hapus file fisik
+    # 4. Hapus file fisik lama; gambar baru tersimpan dalam kolom terenkripsi.
     # =========================
     if foto_path:
-        # Pastikan path relatif ke root project
-        full_path = Path(foto_path)
-
-        if full_path.exists() and full_path.is_file():
+        full_path = _legacy_upload_file(foto_path)
+        if full_path:
             try:
                 full_path.unlink()
-            except Exception as e:
+            except OSError as e:
                 logger.error(f"Gagal hapus file {full_path}: {e}")
 
     # =========================
@@ -6981,14 +7173,10 @@ async def upload_foto_kwitansi(
         if ext not in [".jpg", ".jpeg", ".png"]:
             continue
 
-        filename = f"{uuid.uuid4().hex}{ext}"
-        filepath = kw_dir / filename
-
-        with open(filepath, "wb") as f:
-            f.write(await file.read())
+        image_uri = image_data_uri_from_bytes(await file.read(), file.filename)
 
         foto_baru.append({
-            "path": f"uploads/kwitansi/{kwitansi_id}/{filename}",
+            "path": image_uri,
             "jenis": jenis_foto
         })
 
@@ -7587,10 +7775,6 @@ async def generate_ai_image(
         # F. Kompres & sesuaikan dimensi gambar, lalu simpan ke Disk
         compressed, ext = compress_image_bytes(image_bytes, "generate.jpg")
         filename = f"ai_{request.jenis_foto}_{uuid.uuid4().hex[:8]}{ext}"
-        filepath = kw_dir / filename
-
-        with open(filepath, "wb") as f:
-            f.write(compressed)
 
         logger.info(
             "AI image saved: %s (%d bytes -> %d bytes setelah kompres)",
@@ -7613,7 +7797,7 @@ async def generate_ai_image(
 
         # Tambah foto baru
         new_photo_entry = {
-            "path": f"uploads/kwitansi/{kwitansi_id}/{filename}",
+            "path": image_data_uri_from_bytes(compressed, filename),
             "jenis": request.jenis_foto,
             "source": "ai",
             "prompt_used": request.prompt_items
@@ -7797,11 +7981,10 @@ async def create_manual_kwitansi(
                 ext = os.path.splitext(file.filename)[1].lower()
                 if ext not in [".jpg", ".jpeg", ".png"]:
                     continue
-                filename = f"{uuid.uuid4().hex}{ext}"
-                filepath = kw_dir / filename
-                with open(filepath, "wb") as f:
-                    f.write(await file.read())
-                foto_baru.append({"path": f"uploads/kwitansi/{kw.id}/{filename}", "jenis": jenis_foto})
+                foto_baru.append({
+                    "path": image_data_uri_from_bytes(await file.read(), file.filename),
+                    "jenis": jenis_foto,
+                })
 
             if foto_baru:
                 raw_old = []
@@ -7875,14 +8058,10 @@ async def create_manual_kwitansi(
         if ext not in [".jpg", ".jpeg", ".png"]:
             continue
 
-        filename = f"{uuid.uuid4().hex}{ext}"
-        filepath = kw_dir / filename
-
-        with open(filepath, "wb") as f:
-            f.write(await file.read())
+        image_uri = image_data_uri_from_bytes(await file.read(), file.filename)
 
         foto_baru.append({
-            "path": f"uploads/kwitansi/{kwitansi_id}/{filename}",
+            "path": image_uri,
             "jenis": jenis_foto
         })
 
@@ -8044,8 +8223,7 @@ async def get_pemda(
             b64 = s.split(",", 1)[1] if s.startswith("data:") else s
             if _looks_like_base64(f"data:image/jpeg;base64,{b64}"):
                 return f"data:image/jpeg;base64,{b64}"
-            # masih berupa path -> sajikan lewat URL statis sebagai fallback
-            return f"{base_url}/uploads/logos/{Path(s).name}"
+            return None
 
         return {
             "status": "success",
@@ -8067,15 +8245,13 @@ async def db_info(request: Request):
     """Diagnostic endpoint: returns DB path, existence and pengaturan row"""
     try:
         from database import DB_PATH
-        conn = None
-        import sqlite3
         from pathlib import Path
         p = Path(DB_PATH)
         exists = p.exists()
         rows = None
         peng = None
         if exists:
-            conn = sqlite3.connect(str(p))
+            conn = connect_database(p)
             cur = conn.cursor()
             cur.execute("PRAGMA table_info('pengaturan')")
             cols = [r[1] for r in cur.fetchall()]
@@ -8083,7 +8259,6 @@ async def db_info(request: Request):
             row = cur.fetchone()
             if row:
                 peng = dict(zip(cols, row))
-        if conn:
             conn.close()
         return {
             "status": "success",

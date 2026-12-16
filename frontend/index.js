@@ -2,7 +2,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, safeStorage } = req
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const { randomUUID } = require("crypto");
+const { randomBytes, randomUUID } = require("crypto");
 const { spawn, spawnSync, execFile } = require("child_process");
 const http = require("http");
 const { autoUpdater } = require("electron-updater");
@@ -158,6 +158,8 @@ app.on("quit", killBackendSync);
 // Backend FastAPI dijalankan lewat child_process dan TIDAK lagi dipatok di port
 // 8000, supaya tidak bentrok dengan aplikasi lain / instance sebelumnya.
 let backendPort = 0;
+let backendApiToken = "";
+let databaseEncryptionKey = "";
 
 const net = require("net");
 
@@ -330,6 +332,8 @@ async function spawnBackendOnPort(port) {
     ...process.env,
     PYTHON_ENV: isDev ? "development" : "production",
     PORT: String(backendPort),
+    SPJ_API_TOKEN: backendApiToken,
+    SPJ_DATABASE_KEY: databaseEncryptionKey,
     // Satu file log bersama frontend & renderer — WAJIB mencatat semua kejadian
     SPJ_LOG_FILE: APP_LOG_PATH,
   };
@@ -635,7 +639,17 @@ ipcMain.handle("is-dev", () => !app.isPackaged);
 
 // BUGFIX: renderer tidak boleh lagi hardcode port 8000. Main process yang
 // memiliki informasi child_process, jadi expose base URL backend via IPC.
-ipcMain.handle("get-backend-url", () => getBackendBaseUrl());
+ipcMain.handle("get-backend-url", (event) => {
+  assertTrustedRenderer(event);
+  return getBackendBaseUrl();
+});
+ipcMain.handle("get-backend-token", (event) => {
+  assertTrustedRenderer(event);
+  if (!backendApiToken) {
+    throw new Error("Token API backend belum tersedia.");
+  }
+  return backendApiToken;
+});
 
 ipcMain.handle("get-printers", async (event) => {
   assertTrustedRenderer(event);
@@ -1054,6 +1068,32 @@ function assertTrustedRenderer(event) {
   }
 }
 
+function initializeBackendSecurity() {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error("Penyimpanan aman sistem operasi belum tersedia.");
+  }
+
+  const keyPath = path.join(app.getPath("userData"), "database-key.dat");
+  if (fs.existsSync(keyPath)) {
+    databaseEncryptionKey = safeStorage.decryptString(fs.readFileSync(keyPath));
+    if (!/^[0-9a-f]{64}$/i.test(databaseEncryptionKey)) {
+      databaseEncryptionKey = "";
+      throw new Error("Kunci database terenkripsi tidak valid.");
+    }
+  } else {
+    databaseEncryptionKey = randomBytes(32).toString("hex");
+    const temporaryPath = `${keyPath}.${randomUUID()}.tmp`;
+    fs.writeFileSync(
+      temporaryPath,
+      safeStorage.encryptString(databaseEncryptionKey),
+      { mode: 0o600, flag: "wx" },
+    );
+    fs.renameSync(temporaryPath, keyPath);
+  }
+
+  backendApiToken = randomBytes(32).toString("hex");
+}
+
 function normalizeAiImageSettings(settings) {
   // Validasi provider dan batasi panjang input sebelum pengaturan disimpan.
   if (!settings || typeof settings !== "object") {
@@ -1159,7 +1199,10 @@ ipcMain.handle("generate-ai-image", async (event, kwitansiId, input) => {
     `${backendUrl}/api/kwitansi/${kwitansiId}/generate-ai-image`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${backendApiToken}`,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
         ...input,
         provider: settings.provider,
@@ -1233,6 +1276,7 @@ app.whenReady().then(async () => {
   // Backend WAJIB siap sebagai child_process (port dinamis) sebelum jendela
   // dibuat. Tidak ada servis localhost statis untuk diandalkan.
   try {
+    initializeBackendSecurity();
     await startPythonBackend();
   } catch (e) {
     writeAppLog(

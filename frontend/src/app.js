@@ -47,6 +47,7 @@ import { renderAsyncStateMarkup } from "./asyncState.mjs";
 // origin belum tersedia, request ditolak dengan error yang jelas (dan dicatat
 // ke app.log), bukan menembak port mati.
 let _backendOrigin = ""; // contoh: "http://127.0.0.1:54321" (port dinamis child_process)
+let _backendToken = "";
 let _kwitansiList = [];
 const SPJ_PRINT_SETTINGS_KEY = "spj-print-settings";
 const SPJ_PAPER_SIZES = {
@@ -147,13 +148,17 @@ function ensureBackendReady() {
             window.electronAPI &&
             typeof window.electronAPI.getBackendUrl === "function"
           ) {
-            const url = await window.electronAPI.getBackendUrl();
-            if (url) {
+            const [url, token] = await Promise.all([
+              window.electronAPI.getBackendUrl(),
+              window.electronAPI.getBackendToken(),
+            ]);
+            if (url && token) {
               // Jangan langsung mengembalikan origin — tunggu /health menjawab
               // 200 lebih dulu agar tidak ada fetch yang mendahului kesiapan
               // backend (penyebab "FETCH <- 500 GET /api/identitas-periode").
               const ready = await waitForBackendHealth(url, 40); // ~20 detik
               _backendOrigin = url;
+              _backendToken = token;
               appLog(
                 "info",
                 `Backend child_process aktif di ${_backendOrigin}` +
@@ -269,7 +274,9 @@ async function apiFetch(url, options = {}) {
   }
   appLog("info", `FETCH -> ${method} ${finalUrl}`);
   try {
-    const res = await fetch(finalUrl, options);
+    const headers = new Headers(options.headers || {});
+    headers.set("Authorization", `Bearer ${_backendToken}`);
+    const res = await fetch(finalUrl, { ...options, headers });
     appLog(
       res.status >= 400 ? "error" : "info",
       `FETCH <- ${res.status} ${method} ${finalUrl}`,

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint
 
 from database import Base
 
@@ -94,6 +94,15 @@ class Pengaturan(Base):
     tempat_surat = Column(String, default="")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PrivateUploadArchive(Base):
+    """Arsip terenkripsi untuk file upload lama yang tidak lagi direferensikan."""
+
+    __tablename__ = "private_upload_archive"
+
+    relative_path = Column(String, primary_key=True)
+    contents = Column(LargeBinary, nullable=False)
 
 
 class IdentitasPeriode(Base):

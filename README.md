@@ -273,7 +273,7 @@ npm run build
 
 Skrip build menjalankan PyInstaller untuk backend Python 3.10 64-bit, build frontend, lalu membuat paket Electron. Konfigurasi dan lokasi output ditentukan oleh skrip serta konfigurasi proyek.
 
-Installer Windows hanya dibuat jika tersedia sertifikat code-signing yang valid. Sediakan sertifikat melalui `WIN_CSC_LINK` atau `CSC_LINK`, dan kata sandinya melalui `WIN_CSC_KEY_PASSWORD` atau `CSC_KEY_PASSWORD` pada lingkungan build yang aman. Jangan menyimpan file sertifikat maupun kata sandinya di repository. Build tanpa sertifikat sengaja gagal agar installer yang tidak bertanda tangan tidak terbit; verifikasi tanda tangan pembaruan juga diaktifkan.
+Sertifikat code-signing tidak diwajibkan untuk build maupun update Windows. Installer dan update tanpa tanda tangan dapat digunakan, tetapi Windows mungkin menampilkan peringatan penerbit tidak dikenal dan aplikasi tidak memverifikasi tanda tangan publisher pada update. Unduh rilis hanya dari sumber resmi proyek dan jangan jalankan installer yang sumbernya tidak dapat diverifikasi.
 
 File `.env` pengembangan tidak disertakan dalam paket backend. Saat aplikasi Electron pertama kali berjalan, kunci database dibuat dan disimpan menggunakan penyimpanan aman sistem operasi. Pada pembaruan, data SQLite lama, backup migrasi, serta file lampiran lama dipindahkan secara otomatis tanpa mengubah isi datanya; aplikasi membuat backup database terenkripsi sebelum mengganti database utama. Jangan hapus file backup migrasi secara manual sebelum aplikasi berhasil dibuka.
 

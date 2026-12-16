@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "1.4.8",
+  "version": "1.4.9",
   "main": "index.js",
   "scripts": {
     "dev": "vite",
@@ -56,8 +56,7 @@
       ],
       "icon": "assets/logo.png",
       "artifactName": "Installer_Aplikasi-SPJ_${arch}_v${version}.${ext}",
-      "forceCodeSigning": true,
-      "verifyUpdateCodeSignature": true
+      "verifyUpdateCodeSignature": false
     },
     "nsis": {
       "oneClick": false,

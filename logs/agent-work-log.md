@@ -766,3 +766,23 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Sumber yang ditinjau:** `backend/database.py:112-210`, `frontend/index.js:1066-1094`, `README.md:268-280`, dan `frontend/package.json:48-66`.
 - **Validasi:** inspeksi read-only; tidak menjalankan tes karena tidak ada perubahan aplikasi.
 - **Status:** BERHASIL.
+
+## 2026-12-16 22:09:02 +07:00
+
+- **Jenis pekerjaan:** penjelasan trade-off persyaratan code-signing untuk build Windows open-source.
+- **File aplikasi:** tidak ada yang diubah.
+- `logs/agent-work-log.md:770-777` — catatan hasil konsultasi.
+- **Sumber yang ditinjau:** `frontend/package.json:59-60` dan `README.md:276`.
+- **Validasi:** inspeksi konfigurasi; tidak perlu menjalankan tes.
+- **Status:** BERHASIL.
+
+## 2026-12-16 22:25:36 +07:00
+
+- **Jenis pekerjaan:** mengizinkan build dan update Windows tanpa sertifikat code-signing.
+- **File terdampak:**
+  - `frontend/package.json:59` — hapus kewajiban code-signing dan nonaktifkan verifikasi tanda tangan updater.
+  - `README.md:276` — jelaskan bahwa sertifikat opsional serta risiko peringatan Windows dan update tanpa verifikasi tanda tangan.
+  - `logs/agent-work-log.md:779-788` — catatan hasil pekerjaan ini.
+- **Catatan:** versi `frontend/package.json` terbaca `1.4.9` saat validasi; field versi dipertahankan dan tidak diubah sebagai bagian perubahan signing.
+- **Validasi:** build installer NSIS tanpa sertifikat berhasil ke folder sementara; `Get-AuthenticodeSignature` menyatakan installer dan executable `NotSigned`; output sementara dibersihkan; `git diff --check` lulus.
+- **Status:** BERHASIL.

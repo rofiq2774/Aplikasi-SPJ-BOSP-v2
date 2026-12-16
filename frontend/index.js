@@ -1,4 +1,12 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, safeStorage } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  ipcMain,
+  protocol,
+  safeStorage,
+} = require("electron");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -433,13 +441,17 @@ async function spawnBackendOnPort(port) {
   // hanya diteruskan ke konsol untuk debugging — bukan sebagai sumber log.
   if (pyProcess.stdout) {
     pyProcess.stdout.on("data", (data) => {
-      backendStdoutTail = `${backendStdoutTail}${data.toString()}`.slice(-12000);
+      backendStdoutTail = `${backendStdoutTail}${data.toString()}`.slice(
+        -12000,
+      );
       console.log(`[backend] ${data.toString()}`);
     });
   }
   if (pyProcess.stderr) {
     pyProcess.stderr.on("data", (data) => {
-      backendStderrTail = `${backendStderrTail}${data.toString()}`.slice(-12000);
+      backendStderrTail = `${backendStderrTail}${data.toString()}`.slice(
+        -12000,
+      );
       console.error(`[backend] ${data.toString()}`);
     });
   }
@@ -471,7 +483,7 @@ async function startPythonBackend() {
 
     try {
       setStartupStatus(
-        "Membuka database lokal",
+        "Membuka database",
         "Backend sedang memeriksa database dan menjalankan layanan aplikasi.",
         45,
       );
@@ -789,10 +801,7 @@ ipcMain.handle("create-spj-preview-pdf", async (event, pdfData) => {
   if (event.sender !== mainWindow?.webContents) {
     throw new Error("Jendela utama untuk preview SPJ tidak tersedia.");
   }
-  if (
-    !(pdfData instanceof ArrayBuffer) &&
-    !ArrayBuffer.isView(pdfData)
-  ) {
+  if (!(pdfData instanceof ArrayBuffer) && !ArrayBuffer.isView(pdfData)) {
     throw new Error("Data PDF preview SPJ tidak valid.");
   }
 
@@ -831,7 +840,11 @@ function withTimeout(promise, timeoutMs, message) {
 
 ipcMain.handle("print-spj-html", async (event, printHtml, printerName) => {
   assertTrustedRenderer(event);
-  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender !== mainWindow.webContents
+  ) {
     throw new Error("Jendela utama untuk mencetak SPJ tidak tersedia.");
   }
   if (
@@ -885,7 +898,11 @@ ipcMain.handle("print-spj-html", async (event, printHtml, printerName) => {
       "Gambar dokumen cetak tidak selesai disiapkan.",
     );
 
-    writeAppLog("info", "frontend-main", "print-spj-html: mengirim job ke printer.");
+    writeAppLog(
+      "info",
+      "frontend-main",
+      "print-spj-html: mengirim job ke printer.",
+    );
     await withTimeout(
       new Promise((resolve, reject) => {
         printWindow.webContents.print(
@@ -900,14 +917,23 @@ ipcMain.handle("print-spj-html", async (event, printHtml, printerName) => {
           },
           (success, failureReason) => {
             if (success) resolve();
-            else reject(new Error(failureReason || "Gagal mengirim PDF SPJ ke printer."));
+            else
+              reject(
+                new Error(
+                  failureReason || "Gagal mengirim PDF SPJ ke printer.",
+                ),
+              );
           },
         );
       }),
       60_000,
       "Printer tidak merespons dalam 60 detik. Periksa antrean printer sebelum mencoba lagi.",
     );
-    writeAppLog("info", "frontend-main", "print-spj-html: job diterima printer.");
+    writeAppLog(
+      "info",
+      "frontend-main",
+      "print-spj-html: job diterima printer.",
+    );
   } catch (error) {
     writeAppLog(
       "error",
@@ -937,7 +963,11 @@ function readArkasDatabaseSettings() {
   const settingsPath = arkasDatabaseSettingsPath();
   if (!fs.existsSync(settingsPath)) return null;
   const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-  if (!settings || typeof settings.path !== "string" || !path.isAbsolute(settings.path)) {
+  if (
+    !settings ||
+    typeof settings.path !== "string" ||
+    !path.isAbsolute(settings.path)
+  ) {
     throw new Error("Pengaturan lokasi database ARKAS tidak valid.");
   }
   return settings;
@@ -1066,7 +1096,10 @@ ipcMain.handle("read-arkas-activities", async (event, filters) => {
   }
   if (!databasePath) return { canceled: true, activities: [], returned: 0 };
 
-  const result = await readArkasActivities(databasePath, filters || new Date().getFullYear());
+  const result = await readArkasActivities(
+    databasePath,
+    filters || new Date().getFullYear(),
+  );
   saveArkasDatabasePath(databasePath);
   writeAppLog(
     "info",
@@ -1186,11 +1219,9 @@ function assertTrustedRenderer(event) {
   if (
     !mainWindow ||
     event.sender !== mainWindow.webContents ||
-    (
-      !rendererUrl.startsWith("file://") &&
+    (!rendererUrl.startsWith("file://") &&
       !rendererUrl.startsWith("http://localhost:5173/") &&
-      !rendererUrl.startsWith("http://127.0.0.1:5173/")
-    )
+      !rendererUrl.startsWith("http://127.0.0.1:5173/"))
   ) {
     throw new Error("Permintaan IPC berasal dari renderer yang tidak dikenal.");
   }
@@ -1227,14 +1258,20 @@ function normalizeAiImageSettings(settings) {
   if (!settings || typeof settings !== "object") {
     throw new Error("Format pengaturan AI gambar tidak valid.");
   }
-  const provider = String(settings.provider || "").trim().toLowerCase();
+  const provider = String(settings.provider || "")
+    .trim()
+    .toLowerCase();
   if (!AI_IMAGE_PROVIDERS.has(provider)) {
     throw new Error("Provider AI gambar tidak dikenal.");
   }
 
   const apiKey = String(settings.api_key || "").trim();
-  const model = String(settings.model || "").trim().slice(0, 160);
-  const apiEndpoint = String(settings.api_endpoint || "").trim().slice(0, 1000);
+  const model = String(settings.model || "")
+    .trim()
+    .slice(0, 160);
+  const apiEndpoint = String(settings.api_endpoint || "")
+    .trim()
+    .slice(0, 1000);
   if (apiKey.length > 8192) {
     throw new Error("API key terlalu panjang.");
   }
@@ -1345,7 +1382,9 @@ ipcMain.handle("generate-ai-image", async (event, kwitansiId, input) => {
   try {
     body = await response.json();
   } catch {
-    body = { detail: `Backend memberi respons tidak valid (HTTP ${response.status}).` };
+    body = {
+      detail: `Backend memberi respons tidak valid (HTTP ${response.status}).`,
+    };
   }
   return { status: response.status, body };
 });
@@ -1421,12 +1460,12 @@ app.whenReady().then(async () => {
   try {
     setStartupStatus(
       "Menyiapkan keamanan data",
-      "Memuat pengaturan keamanan untuk database lokal.",
+      "Memuat pengaturan keamanan untuk database.",
       10,
     );
     initializeBackendSecurity();
     setStartupStatus(
-      "Menyiapkan database lokal",
+      "Menyiapkan database",
       "Memeriksa database dan menjalankan layanan aplikasi. Pembukaan pertama bisa memerlukan waktu lebih lama.",
       30,
     );

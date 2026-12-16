@@ -812,3 +812,14 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Temuan konteks:** log aplikasi sebelumnya menunjukkan enkripsi pertama memproses 6 file database/backup sekitar 70 detik; startup selanjutnya bervariasi hingga sekitar 43 detik. Perubahan ini membuat penantian terlihat, bukan mengklaim mempercepat migrasi/enkripsi.
 - **Validasi:** `node --check frontend/index.js`, `node --check frontend/preload.js`, `git diff --check`, dan `npm run build` berhasil; Vite menyalin `startup.html` ke `frontend/dist/startup.html`. Peringatan ukuran chunk besar yang sudah ada tetap muncul.
 - **Status:** BERHASIL.
+
+## 2026-12-16 23:34:41 +07:00
+
+- **Jenis pekerjaan:** penyempurnaan UX / progres dan logo layar startup.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`.
+- **File terdampak:**
+  - `frontend/index.js:164-181, 473-490, 620-660, 1404-1443` — kirim persentase pada tonggak persiapan, pertahankan persentase ketika backend masih bekerja, dan maksimalkan jendela loading seperti tampilan utama.
+  - `frontend/public/startup.html:50-191, 200-244` — tampilkan logo, progress bar dan angka, penjelasan bahwa persentase mengikuti tahap bukan sisa waktu, serta tata letak responsif.
+  - `logs/agent-work-log.md` — catat hasil pekerjaan ini.
+- **Validasi:** pemeriksaan sintaks JavaScript dan `git diff --check` lulus; `npm run build` menghasilkan `frontend/dist/startup.html`; browser mengonfirmasi logo termuat, status uji memperbarui angka ke 45%, dan halaman tidak overflow pada 1200×800 maupun 800×600. Build tetap menampilkan peringatan ukuran chunk lebih dari 500 kB.
+- **Status:** BERHASIL.

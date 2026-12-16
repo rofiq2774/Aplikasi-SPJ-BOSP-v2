@@ -161,10 +161,27 @@ let backendPort = 0;
 let backendApiToken = "";
 let databaseEncryptionKey = "";
 let backendStartupError = null;
+let startupProgress = 0;
 
-function setStartupStatus(title, detail = "", state = "loading") {
+function setStartupStatus(
+  title,
+  detail = "",
+  progress = startupProgress,
+  state = "loading",
+) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send("startup-status", { title, detail, state });
+  if (Number.isFinite(progress)) {
+    startupProgress = Math.max(
+      startupProgress,
+      Math.min(100, Math.max(0, Math.round(progress))),
+    );
+  }
+  mainWindow.webContents.send("startup-status", {
+    title,
+    detail,
+    progress: startupProgress,
+    state,
+  });
 }
 
 const net = require("net");
@@ -454,8 +471,9 @@ async function startPythonBackend() {
 
     try {
       setStartupStatus(
-        "Menjalankan layanan aplikasi",
-        "Backend sedang memeriksa database lokal dan memulai layanan.",
+        "Membuka database lokal",
+        "Backend sedang memeriksa database dan menjalankan layanan aplikasi.",
+        45,
       );
       await waitForBackend(
         `${getBackendBaseUrl()}/health`,
@@ -465,6 +483,11 @@ async function startPythonBackend() {
         "info",
         "frontend-main",
         `Backend siap di http://127.0.0.1:${port}`,
+      );
+      setStartupStatus(
+        "Database dan layanan siap",
+        "Menyiapkan tampilan utama aplikasi.",
+        75,
       );
       return;
     } catch (e) {
@@ -503,10 +526,9 @@ async function createWindow() {
   const version = app.getVersion();
 
   const win = new BrowserWindow({
-    width: 520,
-    height: 340,
+    width: 1200,
+    height: 800,
     show: false,
-    resizable: false,
     title: `Aplikasi SPJ BOSP v${version}`,
     icon: path.join(__dirname, "assets", "logo.png"),
     autoHideMenuBar: true,
@@ -522,6 +544,7 @@ async function createWindow() {
   win.on("page-title-updated", (e) => e.preventDefault());
 
   win.once("ready-to-show", () => {
+    win.maximize();
     win.show();
   });
 
@@ -600,8 +623,14 @@ async function loadMainRenderer(win) {
     setStartupStatus(
       "Memeriksa kesiapan layanan",
       "Memastikan database dan backend siap digunakan.",
+      85,
     );
     await waitForBackend(`${backendBaseUrl}/health`, 5000);
+    setStartupStatus(
+      "Persiapan selesai",
+      "Layanan siap. Membuka tampilan utama aplikasi.",
+      100,
+    );
     writeAppLog("info", "frontend-main", `Backend siap, memuat UI renderer`);
   } catch (e) {
     backendStartupError = e;
@@ -613,6 +642,7 @@ async function loadMainRenderer(win) {
     setStartupStatus(
       "Backend gagal dijalankan",
       `${e.message || e}\n\nPeriksa log aplikasi: ${APP_LOG_PATH}`,
+      undefined,
       "error",
     );
     return;
@@ -621,9 +651,8 @@ async function loadMainRenderer(win) {
   setStartupStatus(
     "Membuka aplikasi",
     "Layanan siap. Memuat menu dan data aplikasi.",
+    100,
   );
-  win.setResizable(true);
-  win.maximize();
 
   const isDev = !app.isPackaged;
   try {
@@ -668,6 +697,7 @@ async function loadMainRenderer(win) {
     setStartupStatus(
       "Tampilan utama gagal dimuat",
       `${e.message || e}\n\nPeriksa log aplikasi: ${APP_LOG_PATH}`,
+      undefined,
       "error",
     );
     return;
@@ -1392,11 +1422,13 @@ app.whenReady().then(async () => {
     setStartupStatus(
       "Menyiapkan keamanan data",
       "Memuat pengaturan keamanan untuk database lokal.",
+      10,
     );
     initializeBackendSecurity();
     setStartupStatus(
       "Menyiapkan database lokal",
       "Memeriksa database dan menjalankan layanan aplikasi. Pembukaan pertama bisa memerlukan waktu lebih lama.",
+      30,
     );
     await startPythonBackend();
   } catch (e) {

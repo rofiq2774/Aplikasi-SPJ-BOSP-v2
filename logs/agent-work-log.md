@@ -714,3 +714,22 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `logs/agent-work-log.md` — catatan hasil pekerjaan ini.
 - **Validasi:** 11 tes frontend terarah lulus; `node --check` pada `app.js` dan `asyncState.mjs` lulus; `npm run build` Vite berhasil; `git diff --check` lulus; pencarian placeholder loading lama tidak menemukan kecocokan. Build hanya memberi peringatan chunk lebih dari 500 kB.
 - **Status:** BERHASIL.
+
+## 2026-12-16 12:25:17 +07:00
+
+- **Jenis pekerjaan:** dokumentasi, penyelarasan README dengan menu dan alur aplikasi.
+- **File terdampak:**
+  - `README.md:20-29` — perbarui ringkasan fitur; `31-188` — rincikan menu, alur sinkronisasi, impor Excel, penggunaan Draft RKAS, SPJ, pajak, rekap, pembaruan, serta fitur yang saat ini dinonaktifkan.
+  - `logs/agent-work-log.md:718-725` — catatan pekerjaan ini.
+- **Validasi:** inspeksi menu dan alur pada `frontend/src/app.js` serta konfigurasi dokumen pada `frontend/src/spjConfig.js`; `git diff --check` lulus. Tidak menjalankan tes karena perubahan hanya dokumentasi.
+- **Status:** BERHASIL.
+
+## 2026-12-16 12:29:12 +07:00
+
+- **Jenis pekerjaan:** dokumentasi, penataan panduan pengguna berdasarkan inventaris menu dan fitur UI terbaru.
+- **File terdampak:**
+  - `README.md:9-216` — susun ulang daftar isi, tambahkan mulai cepat dan indeks menu, perjelas pengelolaan periode, fitur Draft/RKAS, BKU, SPJ, cetak, foto AI, dan batas fitur yang dinonaktifkan.
+  - `logs/agent-work-log.md:727-735` — catatan pekerjaan ini.
+- **Sumber yang ditinjau:** keseluruhan struktur `frontend/src/app.js` untuk pemetaan aksi/menu; bagian antarmuka utama di `frontend/src/app.js:1520-1868, 2980-3190, 6443-6582, 8722-9100, 9334-9670, 12197-12912`. File aplikasi tidak diubah.
+- **Validasi:** cocokkan deskripsi dengan label dan aksi UI; pemeriksaan tautan internal README dan `git diff --check` lulus. Tes aplikasi tidak dijalankan karena tidak ada kode aplikasi yang diubah.
+- **Status:** BERHASIL.

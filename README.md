@@ -10,6 +10,12 @@ Aplikasi desktop untuk membantu sekolah mengelola data transaksi BOSP, menyiapka
 
 - [Fitur](#fitur)
 - [Panduan Pengguna](#panduan-pengguna)
+  - [Instalasi](#instalasi)
+  - [Mulai Cepat](#mulai-cepat)
+  - [Indeks Menu](#indeks-menu)
+  - [Petunjuk per Menu](#petunjuk-per-menu)
+  - [Gambar dengan AI](#gambar-dengan-ai)
+  - [Catatan Sinkronisasi dan Data](#catatan-sinkronisasi-dan-data)
 - [Panduan Pengembang](#panduan-pengembang)
 - [Struktur Proyek](#struktur-proyek)
 - [Lisensi](#lisensi)
@@ -17,49 +23,198 @@ Aplikasi desktop untuk membantu sekolah mengelola data transaksi BOSP, menyiapka
 ## Fitur
 
 - Sinkronisasi referensi kegiatan, referensi barang, RKAS, rekap pajak, dan transaksi BPU langsung dari database ARKAS (dibaca tanpa mengubah database ARKAS).
-- Atur identitas satuan pendidikan dan pejabat per periode, sehingga kop surat dan penanda tangan mengikuti tanggal dokumen.
+- Atur identitas satuan pendidikan, kop surat, logo, dan pejabat penanda tangan berdasarkan periode tanggal berlaku.
 - Pembaruan otomatis lewat GitHub Releases pada aplikasi yang sudah terinstal.
-- Kelola data BKU, referensi kegiatan, dan SPJ dengan konteks tahun anggaran, sumber dana, dan anggaran.
-- Impor referensi rekening belanja dari Excel.
-- Catat transaksi dan olah data BKU serta data BHP/BHM sesuai kebutuhan.
-- Lengkapi data dan bukti pendukung SPJ, termasuk foto.
-- Buat dokumen SPJ untuk diunduh atau dicetak.
-- Lihat dan unduh rekap belanja per tahap atau per tahun menggunakan template Excel.
-- Buat gambar pendukung dengan layanan AI yang tersedia di aplikasi.
+- Kelola perencanaan Draft RKAS, data RKAS, transaksi BKU, SPJ, pajak, dan rekap belanja dengan filter tahun anggaran dan sumber dana; beberapa menu juga memfilter anggaran.
+- Impor referensi rekening belanja dari Excel, serta ekspor referensi kegiatan dan barang ke Excel.
+- Lengkapi data transaksi SPJ, dokumen pendukung, dan foto; pratinjau, unduh, atau cetak dokumen yang tersedia.
+- Buat rekap belanja per tahap atau tahun, unduh hasil menggunakan template Excel, serta ekspor SPJ terpilih untuk laporan aset.
+- Buat gambar pendukung dengan penyedia AI yang dikonfigurasi pengguna.
 
 ## Panduan Pengguna
 
 ### Instalasi
 
 1. Buka halaman [Releases](https://github.com/rofiq2774/Aplikasi-SPJ-BOSP-v2/releases) dan unduh installer versi terbaru.
-2. Unduh juga file referensi dan template yang diperlukan dari [repository proyek](https://github.com/rofiq2774/Aplikasi-SPJ-BOSP-v2):
+2. Jika diperlukan, unduh file pendukung dari [repository proyek](https://github.com/rofiq2774/Aplikasi-SPJ-BOSP-v2):
    - `master_rekening.xlsx`
-   - `contoh_template_rekap_belanja.xlsx` (untuk melihat contoh template rekap)
+   - `contoh_template_rekap_belanja.xlsx` sebagai contoh format template rekap belanja.
 3. Jalankan installer dan ikuti petunjuk di layar sampai selesai.
-4. Buka aplikasi, lalu isi identitas satuan pendidikan, data pejabat, logo, dan kop surat.
+4. Buka aplikasi. Di menu **Identitas Satuan Pendidikan**, buat periode identitas pertama, isi kop surat dan data pejabat, lalu simpan.
 
 > Installer rilis ditujukan untuk pengguna Windows. Pengguna tidak perlu memasang Python atau Node.js untuk menjalankan aplikasi yang sudah terinstal.
 
-### Alur penggunaan
+### Mulai cepat
 
-1. **Hubungkan ARKAS.** Pada Data BKU atau Referensi Kegiatan, pilih database ARKAS saat diminta. Lokasinya disimpan dan dapat diubah melalui tombol **Ubah Database**.
-2. **Sinkronkan konteks.** Pilih tahun anggaran, sumber dana, dan anggaran yang ingin disinkronkan. Pilihan sinkron BKU dapat mempertahankan, memperbarui, atau mengganti data pada konteks tersebut; konteks lain tidak ikut diubah. Jika NTPN pajak masih kosong di aplikasi, nilainya akan dilengkapi dari ARKAS saat sinkron tanpa menimpa data pajak lainnya.
-3. **Filter data.** Gunakan filter tahun/sumber dana/anggaran pada Data BKU dan Daftar SPJ, serta filter tahun/sumber dana pada Referensi Kegiatan. Data lama yang belum memiliki metadata tetap tersedia pada pilihan **Belum ditentukan**.
-4. **Lengkapi SPJ.** Buka menu Daftar SPJ, pilih data yang akan dilengkapi, lalu isi informasi dan bukti pendukung yang belum tersedia.
-5. **Unduh dokumen.** Setelah data SPJ lengkap, gunakan tindakan unduh pada aplikasi untuk membuat dokumen SPJ.
-6. **Buat rekap belanja.** Pilih rekap per tahap atau per tahun, lalu unggah template Excel yang sesuai. `contoh_template_rekap_belanja.xlsx` dapat digunakan sebagai acuan format.
+1. **Siapkan identitas.** Tambahkan periode identitas dengan kop, logo, dan data pejabat yang berlaku.
+2. **Pilih sumber ARKAS.** Gunakan **Ubah Lokasi Database ARKAS**. Aplikasi desktop perlu dijalankan untuk membaca database tersebut.
+3. **Sinkronkan referensi dan RKAS.** Ambil referensi kegiatan/barang yang diperlukan, lalu sinkronkan RKAS agar anggaran tersedia.
+4. **Sinkronkan BKU.** Di **Data BKU**, pilih tahun, sumber dana, anggaran, serta cara menangani transaksi yang sudah ada.
+5. **Lengkapi dan periksa SPJ.** Buka **Daftar SPJ**, lengkapi data dan lampiran, lalu periksa preview.
+6. **Unduh atau rekap.** Unduh PDF SPJ yang sudah bernomor, cetak, atau ekspor rekap menggunakan template Excel.
 
-Format template rekap dapat disesuaikan dengan kebijakan pemerintah daerah. Jika template memerlukan kode, salin kode template yang tersedia di data rekap ke file Excel sebelum mengunggahnya.
+### Menu aplikasi
+
+Menu di sidebar dibagi menjadi bagian transaksi dan sistem. Tombol di sidebar dapat dilipat dari topbar. Kolom pencarian berlaku untuk menu yang menampilkan tabel; saat berpindah menu, kata pencarian direset.
+
+#### Indeks menu
+
+| Menu | Kegunaan |
+| --- | --- |
+| [Identitas Satuan Pendidikan](#identitas-satuan-pendidikan) | Mengatur kop, logo, pejabat, dan periode berlakunya. |
+| [Referensi Kegiatan](#referensi-kegiatan) | Menyinkronkan, mencari, menghapus, dan mengekspor kegiatan. |
+| [Referensi Barang](#referensi-barang) | Menyinkronkan dan mengekspor barang/jasa dari ARKAS. |
+| [Rekening Belanja](#rekening-belanja) | Mengimpor dan mengelola referensi rekening dari Excel. |
+| [Draft RKAS](#draft-rkas) | Menyusun rincian rencana belanja dan meninjau pagu. |
+| [RKAS](#rkas) | Meninjau anggaran tersinkron menurut revisi, tahun, tahap, atau bulan. |
+| [Upload BKU](#upload-bku) | Saat ini dinonaktifkan; gunakan sinkronisasi di Data BKU. |
+| [Data BKU](#data-bku) | Menampilkan, menyaring, menyinkronkan, dan menghapus transaksi BKU. |
+| [Daftar SPJ](#daftar-spj) | Melengkapi transaksi, melihat preview, mengunduh PDF, dan mencetak. |
+| [Rekap Pajak](#rekap-pajak) | Meninjau data pajak dan menyinkronkan data terkait dari ARKAS. |
+| [Rekap Belanja](#rekap-belanja) | Membuat rekap Excel atau ekspor SPJ terpilih untuk laporan aset. |
+| [Dukung Kami](#dukung-kami) | Membuka informasi dukungan melalui Saweria. |
+| [Pembaruan Aplikasi](#pembaruan-aplikasi) | Memeriksa dan memasang pembaruan aplikasi. |
+
+#### Petunjuk per menu
+
+##### Identitas Satuan Pendidikan
+
+Menu ini mengatur kop surat dan penanda tangan yang dicetak pada dokumen. Identitas disimpan sebagai beberapa periode, sehingga perubahan nama atau pejabat dapat dicatat tanpa mengubah periode sebelumnya.
+
+1. Pilih **Tambah Identitas**.
+2. Isi tanggal awal berlaku. Tanggal akhir boleh dikosongkan jika periode masih berlaku.
+3. Pilih status **Aktif** agar identitas digunakan pada dokumen, atau **Nonaktif** untuk menyimpan periode sebagai arsip.
+4. Isi nama pemerintah daerah/yayasan, nama dan alamat satuan pendidikan, tempat surat, serta data kepala satuan pendidikan, bendahara, dan pengurus barang.
+5. Tambahkan logo pemerintah daerah/yayasan dan logo satuan pendidikan bila diperlukan. Periksa pratinjau kop surat.
+6. Tekan **Simpan Identitas**. Gunakan tanggal pratinjau di bagian atas untuk memeriksa identitas yang berlaku pada tanggal tertentu.
+7. Pada daftar periode, gunakan **Edit** untuk memperbaiki entri, **Duplikat** untuk membuat periode baru berdasarkan entri lama, atau **Hapus** untuk menghapus entri yang tidak diperlukan.
+
+Gunakan **Ubah Lokasi Database ARKAS** di menu ini untuk memilih atau mengganti file database ARKAS yang akan dibaca aplikasi. Lokasi juga dapat dipilih ketika memulai sinkronisasi.
+
+##### Referensi Kegiatan
+
+Tekan **Sinkron ARKAS**, pilih tahun dan sumber dana jika aplikasi meminta cakupan, lalu tunggu proses selesai. Sinkronisasi menambah atau memperbarui data kegiatan; referensi lokal yang tidak terdapat di ARKAS tidak dihapus. Kegiatan dari anggaran draft juga dapat disertakan. Gunakan pencarian dan filter untuk menampilkan kegiatan tertentu. **Ekspor Excel** mengunduh daftar yang sedang ditampilkan. Tombol **Hapus** menghapus satu referensi yang dipilih.
+
+##### Referensi Barang
+
+Tekan **Sinkron ARKAS**, pilih tahun dan sumber dana, lalu gunakan pencarian dan filter untuk melihat referensi yang tersimpan. Tabel menampilkan kode rekening, ID barang, nama, satuan, dan rentang harga referensi. Tombol salin di samping kode rekening atau ID barang menyalin nilainya. Daftar panjang memakai halaman; gunakan **Sebelumnya** dan **Berikutnya** untuk berpindah. **Ekspor Excel** mengunduh data sesuai pencarian dan filter. Tombol **Buka Draft RKAS** berpindah ke menu penyusunan draft.
+
+##### Rekening Belanja
+
+Menu ini mengimpor daftar rekening dari file Excel, menampilkan data yang tersimpan, dan menyediakan aksi untuk menghapus rekening. File harus memiliki lembar pertama berisi kolom:
+
+| Kolom | Keterangan |
+| --- | --- |
+| `kode_rekening_belanja` | Kode rekening; wajib diisi. |
+| `nama_rekening_belanja` | Nama rekening; wajib diisi. |
+| `rekap_rekening_belanja` | Nama/kategori rekap yang akan dipakai untuk pengelompokan. |
+| `nilai_kapitalisasi_belanja` | Nilai kapitalisasi; diisi angka, atau `0` jika tidak digunakan. |
+
+Pilih file `.xlsx` atau `.xls`, lalu tekan **Import Rekening**. Baris tanpa kode atau nama rekening tidak diimpor. Periksa hasil impor pada daftar rekening tersimpan.
+
+##### Draft RKAS
+
+Menu ini digunakan untuk menyusun rencana belanja pada konteks tahun, sumber dana, dan anggaran yang dipilih. Data RKAS harus sudah tersedia di aplikasi agar konteks dan pagu dapat dipakai.
+
+1. Pilih konteks dari daftar **Tahun / sumber dana / anggaran**.
+2. Gunakan daftar baris untuk menambah atau mengubah kegiatan, rekening/barang, satuan, harga satuan, dan volume bulanan. Pilih referensi kegiatan dan barang yang sesuai bila tersedia.
+3. Tinjau ringkasan **Pagu RKAS**, **Jumlah**, nilai **Tahap 1** dan **Tahap 2**, serta **Sisa Pagu**. Periksa peringatan selisih pagu atau realisasi yang ditampilkan aplikasi.
+4. Tekan **Simpan Draft** setelah perubahan selesai. Shortcut `Ctrl+S` juga tersedia.
+5. Gunakan **Rekap BOSP** untuk melihat jumlah rencana per komponen. Pilih status sekolah **Negeri** atau **Swasta** untuk memuat ketentuan yang sesuai. Jika perlu, tekan **Edit Ketentuan** untuk mengatur batas minimal/maksimal persentase pagu, menambah komponen, lalu simpan ketentuan.
+
+Pada tabel Draft RKAS, menu kolom menyediakan pengurutan, filter nilai, menyembunyikan atau menampilkan kolom, dan membekukan kolom. Lebar kolom dapat diubah dengan menyeret batasnya. Baris yang berasal dari realisasi BKU ditandai dan tidak dapat diduplikat atau dihapus dari draft.
+
+Draft RKAS merupakan perencanaan di aplikasi dan bukan pengganti pengesahan atau penginputan pada sistem resmi.
+
+##### RKAS
+
+Tekan **Sinkron ARKAS** untuk membaca anggaran dan rincian RKAS dari database yang dipilih. Pada daftar, pilih revisi anggaran lalu tekan **Tampilkan**. Rincian dapat dilihat dalam empat tampilan: **Tahunan**, **Tahapan**, **Bulanan**, dan **Rekap Barang/Jasa & Modal**. Pilih tahap atau bulan untuk membatasi rincian. Data RKAS tersimpan di aplikasi sebagai salinan untuk ditinjau.
+
+##### Upload BKU
+
+Menu ini sementara dinonaktifkan dari navigasi. Jangan gunakan alur unggah PDF dari menu ini. Untuk memasukkan transaksi yang didukung saat ini, gunakan **Data BKU → Sinkron ARKAS**.
+
+##### Data BKU
+
+Menu ini menampilkan transaksi BKU tersimpan. Gunakan filter tahun/sumber dana/anggaran, tahap, bulan, atau pencarian untuk menemukan transaksi. Tahap 1 mencakup Januari–Juni dan Tahap 2 mencakup Juli–Desember. **Segarkan Data** memuat ulang daftar. Pilih satu atau beberapa baris untuk menggunakan **Hapus Terpilih**.
+
+Untuk mengambil data terbaru, tekan **Sinkron ARKAS**, pilih konteks transaksi, lalu tentukan cara penanganan data:
+
+- **Tambah baru, pertahankan data lama**: mempertahankan transaksi yang sudah ada; NTPN yang masih kosong dapat dilengkapi dari ARKAS.
+- **Perbarui data**: memperbarui item yang waktu pembaruannya di ARKAS lebih baru.
+- **Reset semua data**: mengganti data BKU dan SPJ pada konteks yang dipilih dengan data ARKAS. Aplikasi meminta konfirmasi sebelum melanjutkan.
+
+Semua pilihan dibatasi pada konteks tahun, sumber dana, dan anggaran yang dipilih. Konteks lain tetap dipertahankan. Proses ini juga menyinkronkan data pajak terkait serta memperbarui atau membuat SPJ yang terhubung. Tombol **Tambah Manual** saat ini dinonaktifkan. Untuk menghapus satu transaksi, gunakan **Hapus** pada barisnya; pilih kotak pada beberapa baris untuk menghapus sekaligus.
+
+##### Daftar SPJ
+
+Daftar SPJ menampilkan draft yang berhubungan dengan transaksi, dengan filter tahun/sumber dana/anggaran, tahap, dan bulan. Tombol **Lengkapi** membuka rincian yang masih perlu diisi; setelah data lengkap, tombol berubah menjadi **Edit**. Lengkapi data toko/penerima, tanggal nota, uraian, serta kolom dokumen atau lampiran yang ditampilkan sesuai jenis belanja. Tambahkan foto bukti yang diminta untuk transaksi tersebut.
+
+- Gunakan **Preview** untuk memeriksa dokumen yang akan diunduh atau dicetak.
+- Gunakan **Unduh** pada baris yang sudah memiliki nomor kuitansi untuk mengunduh PDF SPJ.
+- Gunakan **Cetak SPJ** untuk memilih dan mencetak dokumen bernomor dari daftar yang tampil. Pada preview, gunakan kontrol sebelumnya/berikutnya atau daftar pilihan untuk berpindah dokumen. Pengaturan printer dan kertas tersedia melalui **Atur Printer & Kertas**. Ukuran kertas yang tersedia adalah F4, A4, Legal, dan Letter; ukuran awalnya F4.
+- **Ekspor Excel** mengunduh daftar draft sesuai filter yang dipilih.
+
+Tombol **Generate SPJ** di daftar saat ini dinonaktifkan. SPJ terkait dapat dibuat atau diperbarui saat data BKU disinkronkan dari ARKAS. Periksa nomor kuitansi dan kelengkapan dokumen sebelum mencetak; dokumen yang dihasilkan tetap perlu ditinjau sesuai ketentuan instansi.
+
+Di formulir **Lengkapi/Edit**, pilih jenis belanja agar aplikasi menampilkan isian dokumen yang sesuai. Rincian barang/jasa memuat volume, satuan, harga satuan, dan jumlah. Jika volume dikali harga satuan tidak sama dengan nilai transaksi, periksa tanda peringatan sebelum menyimpan. Foto bukti dapat diunggah, ditempel dari clipboard dengan `Ctrl+V`, atau dibuat dengan AI. Batas formulir adalah 15 foto.
+
+Jenis belanja menentukan kolom dokumen dan foto yang diminta. Form yang muncul dapat berbeda untuk setiap transaksi:
+
+| Jenis belanja | Dokumen/lampiran yang disediakan aplikasi |
+| --- | --- |
+| Honor atau jasa | Tanda terima pembayaran, surat tugas, daftar hadir, dan foto kegiatan. |
+| Makanan dan minuman | Nota pembelian, daftar hadir, serta foto barang atau kegiatan. |
+| Perjalanan dinas | Tanda terima, surat tugas, SPPD, notula kegiatan, foto kegiatan, dan nota pembelian opsional. |
+| Sewa | Tanda terima serta foto KTP, kegiatan, kendaraan/STNK sesuai kebutuhan. |
+| Jasa tukang | Tanda terima, daftar hadir, RAB, dan foto KTP serta kondisi sebelum, proses, dan sesudah. |
+| Fotokopi | BAST, nota pembelian, dan tautan file master melalui QR. |
+| Telepon, listrik, air, SIPLah | Tidak ada lampiran tambahan yang dikonfigurasi pada formulir jenis belanja ini. |
+| Biaya registrasi | Foto kegiatan. |
+| Pembelanjaan umum | BAST, nota pembelian, dan foto barang. |
+| Bahan bangunan | BAST, RAB, nota pembelian, dan foto barang. |
+
+##### Rekap Pajak
+
+Menu ini menampilkan data pajak hasil sinkronisasi. Filter tersedia untuk tahun/sumber dana/anggaran, tahap, dan bulan. Tahap 1 mencakup Januari–Juni dan Tahap 2 mencakup Juli–Desember. Tabel merangkum uraian, nomor bukti, jenis dan persentase pajak, nominal pajak, nominal yang wajib disetor, NTPN, serta konteks.
+
+Tekan **Sinkron ARKAS** untuk membaca transaksi dan pajak dari konteks yang dipilih. Jika NTPN belum ada di aplikasi, sinkronisasi dapat melengkapinya. Sinkronisasi ini juga memperbarui data BKU dan SPJ terkait, bukan hanya tabel pajak.
+
+##### Rekap Belanja
+
+1. Pilih tahun/sumber dana dan tahap, lalu tekan **Generate Data**.
+2. Aktifkan **Detail** bila perlu memeriksa rincian transaksi, nomor bukti, rekening, harga satuan, dan jumlah.
+3. Salin **Kode Template** pada kelompok rekap yang diperlukan ke sel/rumus pada template Excel yang sesuai.
+4. Unggah file `.xlsx`, lalu tekan **Download Rekap** untuk menghasilkan workbook dengan nilai rekap.
+
+Menu ini juga menyediakan pilihan uraian rekap dan **Ekspor ke Laporan Aset** untuk SPJ yang dipilih. Centang kelompok uraian yang diperlukan setelah generate, lalu ekspor. Jika filter berubah, generate ulang data sebelum mengekspor. `contoh_template_rekap_belanja.xlsx` adalah contoh format, bukan jaminan bahwa semua format template daerah akan langsung cocok. Sesuaikan kode template dengan struktur workbook yang digunakan.
+
+##### Dukung Kami
+
+Menu ini memuat tautan dan QR Saweria untuk pengguna yang ingin mendukung pengembangan aplikasi. Penggunaan menu ini tidak diperlukan untuk menjalankan fitur pencatatan.
+
+##### Pembaruan Aplikasi
+
+Tekan **Cek Pembaruan** saat perangkat terhubung ke internet. Jika pembaruan tersedia, ikuti status unduhan sampai tombol **Mulai Ulang & Terapkan Update** dapat digunakan. Jangan tutup aplikasi saat pembaruan masih diunduh atau dipasang.
 
 ### Gambar dengan AI
 
-Untuk membuat gambar pendukung, gunakan tombol bot pada baris barang. Pada penggunaan pertama, pilih penyedia layanan melalui jendela pengaturan.
+Untuk membuat gambar pendukung, buka **Lengkapi/Edit** pada Daftar SPJ lalu tekan ikon bot pada baris rincian barang. Pada penggunaan pertama, pilih penyedia melalui ikon roda gigi, isi API key bila diminta, lalu simpan pengaturan. Gambar yang dihasilkan masuk ke lampiran foto transaksi.
 
-- Setiap penyedia dapat memiliki persyaratan akun, API key, kuota, dan biaya sendiri. Periksa ketentuan penyedia sebelum menggunakannya.
+- Pilihan penyedia mencakup Pollinations, Hugging Face Inference Providers, Google Gemini, OpenAI Images, dan endpoint HTTPS khusus yang kompatibel dengan OpenAI Images API. Model dan endpoint dapat berbeda menurut penyedia.
+- Setiap penyedia dapat memiliki persyaratan akun, API key/token, kuota, dan biaya sendiri. Periksa ketentuan penyedia sebelum menggunakannya.
 - Pollinations memerlukan secret key berawalan `sk_`; App Key berawalan `pk_` tidak dapat langsung digunakan sebagai secret key.
-- Gemini memerlukan API key Google AI Studio. OpenAI Images memerlukan API key dan billing API; langganan ChatGPT tidak termasuk saldo API.
+- Hugging Face memerlukan token dengan izin Inference Providers dan dapat memerlukan kredit/billing. Gemini memerlukan API key Google AI Studio.
+- OpenAI Images memerlukan API key dan billing API; langganan ChatGPT tidak termasuk saldo API.
 - Pengaturan penyedia dan API key dapat diubah melalui tombol roda gigi.
 - API key disimpan menggunakan fasilitas penyimpanan aman sistem operasi pada komputer yang digunakan. Permintaan pembuatan gambar dikirim ke penyedia layanan yang dipilih.
+
+### Catatan sinkronisasi dan data
+
+- Database ARKAS adalah sumber data yang dibaca saat sinkronisasi. Aplikasi menyimpan data yang dipilih ke database aplikasi dan tidak mengubah database ARKAS.
+- Periksa tahun, sumber dana, dan anggaran sebelum sinkronisasi. Pilihan **Reset semua data** mengganti BKU dan SPJ pada konteks tersebut; ekspor atau simpan salinan data penting sebelum menjalankannya.
+- Data lama yang tidak memiliki informasi tahun/sumber dana/anggaran dapat tampil pada pilihan **Belum ditentukan** jika pilihan tersebut tersedia.
+- Data hasil sinkronisasi dan dokumen tetap perlu diperiksa terhadap bukti sumber serta aturan pelaporan yang berlaku. Aplikasi bukan pengganti ARKAS atau sistem pelaporan resmi.
 
 ## Panduan Pengembang
 

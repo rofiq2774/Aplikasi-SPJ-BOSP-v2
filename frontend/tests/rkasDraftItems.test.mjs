@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendMissingDraftRkasBaseItems,
+  buildDraftRkasExcelRows,
   clearLegacyDraftRkasSourceExplanation,
   draftRkasDuplicateKey,
   draftRkasSourceItemKey,
@@ -10,6 +11,41 @@ import {
   hasDraftRkasDuplicate,
   reconcileDeletedDraftRkasItemsAfterSync,
 } from "../src/rkasDraftItems.mjs";
+
+test("builds Draft RKAS Excel rows with 12 monthly volumes", () => {
+  const items = [
+    {
+      master_barang_arkas_id: 1,
+      activity_name: "Kegiatan Uji",
+      explanation: "Penjelasan",
+      kode_rekening: "5.1.02.01",
+      nama_barang: "Nama Lama",
+      nama_barang_custom: "Nama Baru",
+      satuan: "paket",
+      unit_price: 12500,
+      monthly_volumes: [1, 2, ...Array(10).fill(0)],
+    },
+    {
+      master_barang_arkas_id: 2,
+      is_removed: true,
+      monthly_volumes: Array(12).fill(1),
+    },
+  ];
+
+  const rows = buildDraftRkasExcelRows(
+    items,
+    (item) => Boolean(item.is_removed),
+  );
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]["Nama Kegiatan"], "Kegiatan Uji");
+  assert.equal(rows[0]["Nama Barang/Jasa sesuai ARKAS"], "Nama Lama");
+  assert.equal(rows[0]["Nama Barang/Jasa Custom"], "Nama Baru");
+  assert.equal(rows[0]["Volume Jan"], 1);
+  assert.equal(rows[0]["Volume Feb"], 2);
+  assert.equal(rows[0]["Harga Satuan"], 12500);
+  assert.equal(rows[0]["Harga"], 37500);
+});
 
 test("adds newly synced RKAS rows without replacing saved draft rows", () => {
   const savedRow = { name: "Kegiatan tersimpan", monthly_volumes: [4] };

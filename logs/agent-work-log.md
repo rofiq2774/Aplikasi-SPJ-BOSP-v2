@@ -15,6 +15,33 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil.
 - **Status:** BERHASIL.
 
+## 2026-12-19 20:31:36 +07:00
+
+- **Jenis pekerjaan:** Penyesuaian fitur / pemisahan nama barang ARKAS dan nama custom pada ekspor Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:174-175` — ekspor nama barang sesuai ARKAS dan nama custom pada kolom terpisah.
+  - `frontend/src/app.js:5651-5652` — sesuaikan lebar kolom untuk kedua nama barang.
+  - `frontend/tests/rkasDraftItems.test.mjs:42-43` — pastikan nama ARKAS dan custom tersimpan sebagai nilai kolom terpisah.
+  - `logs/agent-work-log.md` — catat perubahan dan hasil validasi ini.
+- **Validasi:** `node --test tests/rkasDraftItems.test.mjs` lulus 15 test; `npm run build` frontend Vite berhasil; `git diff --check` berhasil. Build tetap menampilkan peringatan ukuran chunk di atas 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-19 20:07:35 +07:00
+
+- **Jenis pekerjaan:** Fitur / ekspor Draft RKAS ke Excel.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`; mode DURING (session override).
+- **File terdampak:**
+  - `frontend/src/app.js:5002-5009` — memperbarui status aktif/nonaktif tombol ekspor berdasarkan konteks dan baris aktif.
+  - `frontend/src/app.js:5631-5672` — menambahkan fungsi ekspor baris aktif Draft RKAS ke workbook Excel beserta nama file berbasis tahun dan anggaran.
+  - `frontend/src/app.js:12858-12861` — menempatkan tombol `Ekspor Excel` di sebelah kiri `Simpan Draft`.
+  - `frontend/src/app.js:13034` — mengekspos fungsi ekspor ke handler UI.
+  - `frontend/src/rkasDraftItems.mjs:154-186` — membentuk data Excel dengan kegiatan, penjelasan, rekening, barang, 12 volume bulanan, satuan, harga satuan, dan total.
+  - `frontend/src/styles.css:2248-2253,4005-4012` — menambahkan grup aksi dan tata letak responsif tombol ekspor/simpan.
+  - `frontend/tests/rkasDraftItems.test.mjs:15-47` — menambahkan pengujian pembentukan baris Excel serta pengecualian baris dihapus.
+  - `logs/agent-work-log.md` — mencatat pekerjaan dan hasil validasi ini.
+- **Validasi:** `node --test frontend/tests/rkasDraftItems.test.mjs` lulus 15 test; `npm run build` frontend Vite lulus. Build tetap menampilkan peringatan ukuran chunk React/PDF di atas 500 kB.
+- **Status:** BERHASIL.
+
 ## 2026-12-12 22:11:47 +07:00
 
 - **Jenis pekerjaan:** koreksi perhitungan selisih BKU dan pagu pada Draft RKAS.

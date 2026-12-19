@@ -20,6 +20,7 @@ import {
 } from "./rkasContexts.mjs";
 import {
   appendMissingDraftRkasBaseItems,
+  buildDraftRkasExcelRows,
   clearLegacyDraftRkasSourceExplanation,
   draftRkasDuplicateKey,
   draftRkasSourceItemKey,
@@ -4998,6 +4999,13 @@ function draftRkasRowHtml(item, itemIndex) {
 
 function updateDraftRkasSaveButton() {
   const saveButton = document.getElementById("draft-rkas-save-button");
+  const exportButton = document.getElementById("draft-rkas-export-button");
+  if (!saveButton && !exportButton) return;
+  if (exportButton) {
+    exportButton.disabled =
+      !draftRkasContext ||
+      !buildDraftRkasExcelRows(draftRkasItems, isDraftRkasRemovedItem).length;
+  }
   if (!saveButton) return;
   saveButton.disabled = draftRkasItems.some((item) =>
     draftRkasPriceError(item),
@@ -5618,6 +5626,49 @@ function renderDraftRkas() {
   updateDraftRkasSaveButton();
   applyDraftRkasSearch();
   updateDraftRkasTotals();
+}
+
+function exportDraftRkasExcel() {
+  if (!draftRkasContext) {
+    showToast("Warning!", "Pilih konteks RKAS sebelum mengekspor.");
+    return;
+  }
+
+  const rows = buildDraftRkasExcelRows(
+    draftRkasItems,
+    isDraftRkasRemovedItem,
+  );
+  if (!rows.length) {
+    showToast("Warning!", "Tidak ada baris aktif Draft RKAS untuk diekspor.");
+    return;
+  }
+
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  worksheet["!cols"] = [
+    { wch: 28 },
+    { wch: 36 },
+    { wch: 18 },
+    { wch: 42 },
+    { wch: 42 },
+    ...Array(12).fill({ wch: 10 }),
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 18 },
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Draft RKAS");
+
+  const year = draftRkasContext.fiscal_year || "RKAS";
+  const budgetName =
+    draftRkasContext.budget_name ||
+    draftRkasContext.budget_label ||
+    "Anggaran";
+  const safeName = `${year}_${budgetName}`
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
+    .replace(/\s+/g, "_")
+    .slice(0, 80);
+  XLSX.writeFile(workbook, `Draft_RKAS_${safeName}.xlsx`);
+  showToast("Berhasil!", `${rows.length} baris Draft RKAS diekspor ke Excel.`);
 }
 
 function addDraftRkasRow() {
@@ -12805,7 +12856,10 @@ function initApp() {
                 </div>
                 <div class="draft-rkas-save-actions">
                     <span>Shortcut: <kbd>Ctrl</kbd> + <kbd>S</kbd></span>
-                    <button id="draft-rkas-save-button" class="btn btn-success" onclick="saveDraftRkas()">${iconSvg("save", 15)} Simpan Draft</button>
+                    <div class="draft-rkas-save-action-buttons">
+                        <button id="draft-rkas-export-button" class="btn btn-primary" onclick="exportDraftRkasExcel()" title="Ekspor Draft RKAS yang aktif ke Excel" disabled>${iconSvg("download", 15)} Ekspor Excel</button>
+                        <button id="draft-rkas-save-button" class="btn btn-success" onclick="saveDraftRkas()">${iconSvg("save", 15)} Simpan Draft</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -12978,6 +13032,7 @@ window.updateDraftRkasCustomName = updateDraftRkasCustomName;
 window.searchDraftRkas = searchDraftRkas;
 window.removeDraftRkasItem = removeDraftRkasItem;
 window.saveDraftRkas = saveDraftRkas;
+window.exportDraftRkasExcel = exportDraftRkasExcel;
 window.changeArkasDatabase = changeArkasDatabase;
 window.syncMasterKegiatanArkas = syncMasterKegiatanArkas;
 window.exportMasterKegiatanExcel = exportMasterKegiatanExcel;

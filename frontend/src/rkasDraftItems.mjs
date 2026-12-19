@@ -151,6 +151,39 @@ export function reconcileDeletedDraftRkasItemsAfterSync(items, findBaseItem) {
   return { items: updatedItems, reactivatedCount, removedCount };
 }
 
+export function buildDraftRkasExcelRows(items, isRemoved) {
+  const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  return items
+    .filter((item) =>
+      item?.master_barang_arkas_id &&
+      !isRemoved(item),
+    )
+    .map((item) => {
+      const unitPrice = Number(item.unit_price) || 0;
+      const volumes = Array.isArray(item.monthly_volumes)
+        ? item.monthly_volumes
+        : [];
+      const totalVolume = volumes.reduce(
+        (total, volume) => total + (Number(volume) || 0),
+        0,
+      );
+      const row = {
+        "Nama Kegiatan": item.activity_name || "",
+        "Penjelasan Kegiatan": item.explanation || "",
+        "Kode Rekening": item.kode_rekening || "",
+        "Nama Barang/Jasa sesuai ARKAS": item.nama_barang || "",
+        "Nama Barang/Jasa Custom": item.nama_barang_custom || "",
+      };
+      months.forEach((month, index) => {
+        row[`Volume ${month}`] = Number(volumes[index]) || 0;
+      });
+      row.Satuan = item.satuan || "";
+      row["Harga Satuan"] = unitPrice;
+      row.Harga = totalVolume * unitPrice;
+      return row;
+    });
+}
+
 export function draftRkasSourceItemKey(item) {
   const normalize = (value) =>
     String(value ?? "")

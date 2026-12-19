@@ -2245,6 +2245,12 @@ tbody tr:hover td {
   font: inherit;
 }
 
+.draft-rkas-save-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .draft-rkas-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
@@ -3994,6 +4000,14 @@ body.is-resizing-draft-rkas-column {
   .draft-rkas-save-actions {
     align-items: stretch;
     flex-direction: column-reverse;
+  }
+
+  .draft-rkas-save-action-buttons {
+    width: 100%;
+  }
+
+  .draft-rkas-save-action-buttons .btn {
+    flex: 1;
   }
 
   .draft-rkas-summary {

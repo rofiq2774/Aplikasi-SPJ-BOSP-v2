@@ -1352,3 +1352,66 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `node --test frontend/tests/rkasDraftItems.test.mjs` lulus 28 dari 28 tes.
   - `git diff --check` lulus.
 - **Status:** BERHASIL (untuk pemakaian di aplikasi terinstal, `backend/dist/x64/main.exe` dan installer Electron perlu dibangun ulang).
+
+## 2026-12-29 17:05:00 +07:00
+
+- **Jenis pekerjaan:** Pembersihan manual database `draft_rkas_item`.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan.
+- **File terdampak:** Tidak ada file atau database yang diubah.
+- **Validasi:** Pemeriksaan pada `frontend/index.js:170,391,1237-1247` dan eksekusi `python backend/cleanup_buggy_draft_rkas.py --installed` sebelumnya menunjukkan database terenkripsi SQLCipher dengan kunci `SPJ_DATABASE_KEY` yang disimpan terenkripsi oleh Electron `safeStorage` dan tidak tersedia di environment shell.
+- **Status:** GAGAL (terblokir) — pembersihan manual melalui Python CLI membutuhkan `SPJ_DATABASE_KEY` yang tidak tersedia di shell; alternatif yang tersedia adalah menjalankan aplikasi (mode dev `npm start` atau setelah `npm run build:electron`) lalu menekan **Sinkron ARKAS** agar rekonsiliasi berjalan otomatis menggunakan kunci dari Electron `safeStorage`.
+
+## 2026-12-29 17:26:10 +07:00
+
+- **Jenis pekerjaan:** Analisis mendalam dan perbaikan bug pemulihan baris Draft RKAS (kasus `83.100` tetap tidak muncul setelah sinkronisasi RKAS).
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan.
+- **Temuan akar penyebab:**
+  1. **`context.synced_at < DraftRkasItem.updated_at` (`backend/main.py`):** saat `POST /api/rkas/sync` memproses banyak anggaran (~29 detik pada log `17:08:42–17:09:11`), `context.synced_at` diset *sebelum* `await db.flush()` di akhir loop. Karena `DraftRkasItem.updated_at` memakai `onupdate=datetime.utcnow`, SQLAlchemy menimpa `updated_at` saat flush sehingga `updated_at > synced_at` dan `source_synced_after_draft` bernilai `False`. Akibatnya, `reconcileDeletedDraftRkasItemsAfterSync` di frontend dilewati.
+  2. **Baris terkorupsi `is_removed=False` dengan `monthly_volumes = [0..0]`:** fungsi `_reconcile_removed_draft_items_on_sync` sebelumnya keluar lebih awal bila tidak ada `is_removed=True`, dan `selectActiveDraftRowForBase` tetap memilih baris bervolume 0 sehingga menimpa `monthly_volumes` sumber ARKAS menjadi 0.
+  3. **Normalisasi spasi & fallback `source_snapshot` kosong:** `_normalize_rkas_sync_text` sebelumnya belum merapatkan spasi ganda (berbeda dengan frontend `draftRkasSyncIdentityMatches`), dan fallback 5 identitas tidak membaca `MasterBarangArkas` bila `source_snapshot` kosong.
+- **File terdampak:**
+  - `backend/main.py:4300-4435,4535-4618` — merapatkan spasi pada `_normalize_rkas_sync_text`, menambahkan `_draft_has_positive_volume`, melakukan `outerjoin(MasterBarangArkas)` dan memakai `math.isclose` pada pencocokan 5 identitas, memulihkan baris `is_removed=True` maupun baris sumber bervolume `0` yang cocok ke data ARKAS (tanpa mengubah `explanation`/`nama_barang_custom`), menghapus permanen `is_removed=True` yang tidak cocok atau duplikat, menambahkan log ringkasan `Rekonsiliasi Draft RKAS saat sinkron`, serta menetapkan `synced_at` untuk seluruh konteks tersinkron *setelah* `await db.flush()`.
+  - `frontend/src/rkasDraftItems.mjs:473-513` — menambahkan opsi `ignoreZeroVolume` pada `selectActiveDraftRowForBase`.
+  - `frontend/src/app.js:2330-2342` — mengaktifkan `ignoreZeroVolume` saat `!refreshBku && (source_synced_after_draft || preserveUnsavedDraft)`.
+  - `backend/tests/test_spj_json_flow.py:3707-3862` — menambahkan asersi `source_synced_after_draft is True`, `test_rkas_sync_restores_zero_volume_corrupt_draft_and_preserves_blank_row`, dan `test_rkas_sync_restores_removed_draft_by_whitespace_normalized_five_identity`.
+  - `frontend/tests/rkasDraftItems.test.mjs:1004-1025` — menambahkan tes `selectActiveDraftRowForBase ignores zero-volume rows when ignoreZeroVolume is enabled`.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:**
+  - `python -m py_compile backend/main.py` lulus.
+  - `python -m pytest backend/tests/test_spj_json_flow.py -k "draft_rkas or rkas_sync" -q` lulus 15 tes (62 tes lain tidak dijalankan).
+  - `node --check frontend/src/app.js` lulus.
+  - `node --test frontend/tests/rkasDraftItems.test.mjs frontend/tests/rkasRealization.test.mjs` lulus 47/47 tes.
+  - `git diff --check` lulus.
+- **Status:** BERHASIL (pengguna perlu me-restart aplikasi dev `npm start` lalu menjalankan **Sinkron ARKAS** ulang; bila `83.100` tetap tidak muncul, periksa baris log `Rekonsiliasi Draft RKAS saat sinkron` di `backend/app.log` atau pastikan item `83.100` aktif/`soft_delete = 0` di `arkas.db`).
+
+## 2026-12-29 17:36:30 +07:00
+
+- **Jenis pekerjaan:** Verifikasi diagnostik `[DRAFT_DIAG]` dan pembersihan log sementara.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan.
+- **Temuan terkonfirmasi dari `backend/app.log` (`17:35:44.758`):**
+  - `source_synced_after_draft: true`, `base_items: 169`, `draft_db_rows: 167`, `draft_ui_rows: 169`, `draft_active_rows: 169`, `missing_from_active: []`.
+  - Item `83.100` (`QbHGiuwn-kumz8zLyXuTPg`, `Jul = 1`) **sudah berhasil dipulihkan** ke UI Draft RKAS (`rm: false`, `st: "matched"`, `v: [0,0,0,0,0,0,1,0,0,0,0,0]`).
+  - Item `83.100` tidak berada di antara `82.300` dan `84.700` karena `appendMissingDraftRkasBaseItems` menambahkan baris yang dipulihkan di akhir array `draftRkasItems`; pada urutan `Nama Kegiatan ↑` (stable sort), baris tersebut berada di bagian bawah kelompok `Pengadaan Buku...` dengan `Penjelasan Kegiatan` dan `Nama Barang/Jasa Custom` kosong.
+  - Item `83.100` belum ada di `draft_db_rows` (`167`) karena pengguna belum menekan **Simpan Draft**.
+  - Terdeteksi pula `82.300` (`34KVCQ7ce0KYfBt-H_xVrg`) memiliki `Jul = 2` di ARKAS namun `Jul = 1` di Draft tersimpan (selisih `Rp 82.300`), yang dipertahankan sesuai aturan sinkronisasi Draft di `AGENTS.md`.
+- **File terdampak:**
+  - `frontend/src/app.js` — menghapus log diagnostik sementara `[DRAFT_DIAG]` dari `loadDraftRkas()`.
+  - `logs/agent-work-log.md` — menambahkan catatan verifikasi ini.
+- **Validasi:** `node --check frontend/src/app.js` dan `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-29 17:40:15 +07:00
+
+- **Jenis pekerjaan:** Perbaikan posisi baris Draft RKAS yang dipulihkan dan notifikasi pemulihan.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:515-558` — menambahkan `insertMissingDraftRkasBaseItems` yang menyisipkan setiap baris ARKAS yang dipulihkan langsung ke dalam kelompok `(activity_name, kode_rekening)` yang sama berdasarkan urutan `unit_price` (alih-alih meletakkannya di paling bawah tabel).
+  - `frontend/src/app.js:39,2440-2452` — mengganti `appendMissingDraftRkasBaseItems` dengan `insertMissingDraftRkasBaseItems` pada `loadDraftRkas()`, menghapus impor yang tidak terpakai, serta menampilkan toast informasi ketika ada baris yang dipulihkan agar pengguna tahu harus menekan **Simpan Draft**.
+  - `frontend/tests/rkasDraftItems.test.mjs:20,1027-1056` — menambahkan tes regresi bahwa baris `83.100` disisipkan tepat di antara `82.300` dan `84.700` dalam kelompok yang sama.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:**
+  - `node --check frontend/src/app.js` lulus.
+  - `node --test frontend/tests/rkasDraftItems.test.mjs frontend/tests/rkasRealization.test.mjs` lulus 48/48 tes.
+  - `npm --prefix frontend run build` berhasil (6.19s, peringatan ukuran chunk Vite > 500 kB yang sudah ada).
+  - `git diff --check` lulus.
+- **Status:** BERHASIL.

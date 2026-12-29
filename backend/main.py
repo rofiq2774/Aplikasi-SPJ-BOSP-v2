@@ -4298,7 +4298,20 @@ async def get_fiscal_contexts(db: AsyncSession = Depends(get_db)):
 
 
 def _normalize_rkas_sync_text(value: Optional[str]) -> str:
-    return str(value or "").strip().lower()
+    return " ".join(str(value or "").split()).lower()
+
+
+def _draft_has_positive_volume(monthly_volumes) -> bool:
+    if not isinstance(monthly_volumes, (list, tuple)):
+        return False
+    for value in monthly_volumes:
+        try:
+            number = float(value or 0)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and number > 0:
+            return True
+    return False
 
 
 async def _reconcile_removed_draft_items_on_sync(
@@ -4306,7 +4319,7 @@ async def _reconcile_removed_draft_items_on_sync(
     context_id: int,
     unique_items: dict,
     sync_time: datetime,
-) -> None:
+) -> dict:
     arkas_by_id = {}
     for (item_id, month), item in unique_items.items():
         entry = arkas_by_id.get(item_id)
@@ -4325,39 +4338,59 @@ async def _reconcile_removed_draft_items_on_sync(
         if 1 <= month <= 12:
             entry["monthly_volumes"][month - 1] = float(item.volume or 0)
 
-    drafts = (
+    draft_rows = (
         await db.execute(
-            select(DraftRkasItem)
+            select(DraftRkasItem, MasterBarangArkas)
+            .outerjoin(
+                MasterBarangArkas,
+                DraftRkasItem.master_barang_arkas_id == MasterBarangArkas.id,
+            )
             .where(DraftRkasItem.rkas_anggaran_id == context_id)
             .order_by(DraftRkasItem.id)
         )
-    ).scalars().all()
-    if not any(d.is_removed for d in drafts):
-        return
+    ).all()
+    needs_reconcile = any(
+        d.is_removed or not _draft_has_positive_volume(d.monthly_volumes)
+        for d, _ in draft_rows
+    )
+    if not needs_reconcile:
+        return {"restored": 0, "zero_restored": 0, "deleted": 0, "arkas_items": len(arkas_by_id)}
 
     active_source_ids = {
         str(d.source_item_id or "").strip()
-        for d in drafts
-        if not d.is_removed and str(d.source_item_id or "").strip()
+        for d, _ in draft_rows
+        if not d.is_removed
+        and _draft_has_positive_volume(d.monthly_volumes)
+        and str(d.source_item_id or "").strip()
     }
     ids_to_delete = []
-    for draft in drafts:
-        if not draft.is_removed:
+    restored = 0
+    zero_restored = 0
+    for draft, reference in draft_rows:
+        has_volume = _draft_has_positive_volume(draft.monthly_volumes)
+        if not draft.is_removed and has_volume:
             continue
         source_id = str(draft.source_item_id or "").strip()
         matched = arkas_by_id.get(source_id) if source_id else None
         if matched is None:
             snap = draft.source_snapshot or {}
-            d_act = _normalize_rkas_sync_text(draft.activity_name)
-            d_acc = _normalize_rkas_sync_text(snap.get("account_code"))
-            d_unit = _normalize_rkas_sync_text(draft.unit or snap.get("unit"))
-            d_id_barang = _normalize_rkas_sync_text(snap.get("id_barang"))
+            d_act = _normalize_rkas_sync_text(draft.activity_name or snap.get("activity_name"))
+            d_acc = _normalize_rkas_sync_text(
+                snap.get("account_code") or (reference.kode_rekening if reference else "")
+            )
+            d_unit = _normalize_rkas_sync_text(
+                draft.unit or snap.get("unit") or (reference.satuan if reference else "")
+            )
+            d_id_barang = _normalize_rkas_sync_text(
+                snap.get("id_barang") or (reference.id_barang if reference else "")
+            )
             d_names = {
                 n
                 for n in (
                     _normalize_rkas_sync_text(snap.get("source_description")),
                     _normalize_rkas_sync_text(snap.get("item_name")),
                     _normalize_rkas_sync_text(snap.get("display_item_name")),
+                    _normalize_rkas_sync_text(reference.nama_barang if reference else ""),
                 )
                 if n
             }
@@ -4365,10 +4398,11 @@ async def _reconcile_removed_draft_items_on_sync(
             candidates = [
                 entry
                 for entry in arkas_by_id.values()
-                if entry["activity_name"] == d_act
+                if d_act and d_acc and d_unit
+                and entry["activity_name"] == d_act
                 and entry["account_code"] == d_acc
                 and entry["unit"] == d_unit
-                and entry["unit_price"] == d_price
+                and math.isclose(entry["unit_price"], d_price, rel_tol=0.0, abs_tol=1e-6)
                 and (
                     (d_id_barang and entry["id_barang"] == d_id_barang)
                     or (entry["description"] in d_names)
@@ -4377,19 +4411,44 @@ async def _reconcile_removed_draft_items_on_sync(
             if len(candidates) == 1:
                 matched = candidates[0]
         if matched is not None and matched["item_id"] not in active_source_ids:
-            draft.is_removed = False
-            draft.source_item_id = matched["item_id"]
-            draft.monthly_volumes = list(matched["monthly_volumes"])
-            draft.unit_price = matched["unit_price"]
-            draft.updated_at = sync_time
-            active_source_ids.add(matched["item_id"])
-        else:
+            matched_has_volume = _draft_has_positive_volume(matched["monthly_volumes"])
+            if draft.is_removed or matched_has_volume:
+                was_removed = bool(draft.is_removed)
+                draft.is_removed = False
+                draft.source_item_id = matched["item_id"]
+                draft.monthly_volumes = list(matched["monthly_volumes"])
+                draft.unit_price = matched["unit_price"]
+                draft.updated_at = sync_time
+                active_source_ids.add(matched["item_id"])
+                if was_removed:
+                    restored += 1
+                else:
+                    zero_restored += 1
+        elif draft.is_removed:
+            ids_to_delete.append(draft.id)
+        elif matched is not None and matched["item_id"] in active_source_ids:
             ids_to_delete.append(draft.id)
 
     if ids_to_delete:
         await db.execute(
             delete(DraftRkasItem).where(DraftRkasItem.id.in_(ids_to_delete))
         )
+    if restored or zero_restored or ids_to_delete:
+        logger.info(
+            "Rekonsiliasi Draft RKAS saat sinkron: context_id=%s arkas_items=%s "
+            "restored=%s zero_restored=%s deleted=%s",
+            context_id,
+            len(arkas_by_id),
+            restored,
+            zero_restored,
+            len(ids_to_delete),
+        )
+    return {
+        "restored": restored,
+        "zero_restored": zero_restored,
+        "deleted": len(ids_to_delete),
+        "arkas_items": len(arkas_by_id),
+    }
 
 
 @api_router.post("/rkas/sync")
@@ -4429,6 +4488,7 @@ async def sync_rkas_data(
 
     try:
         created_count = updated_count = item_count = 0
+        synced_contexts = []
         for incoming, (fiscal_year, source_fund_id, budget_id) in zip(
             request.data, incoming_keys
         ):
@@ -4476,7 +4536,8 @@ async def sync_rkas_data(
             context.revision = incoming.revision
             context.pagu = incoming.pagu
             context.is_active = incoming.is_active
-            context.synced_at = datetime.utcnow() + timedelta(microseconds=1000)
+            context.synced_at = datetime.utcnow()
+            synced_contexts.append(context)
             db.add_all([
                 RkasItem(
                     rkas_anggaran_id=context.id,
@@ -4499,6 +4560,10 @@ async def sync_rkas_data(
             ])
             item_count += len(unique_items)
 
+        await db.flush()
+        sync_finished_at = datetime.utcnow() + timedelta(milliseconds=10)
+        for synced_context in synced_contexts:
+            synced_context.synced_at = sync_finished_at
         await db.flush()
         saved_contexts = (await db.execute(select(RkasAnggaran))).scalars().all()
         restart_migrations = find_duplicate_budget_scope_migrations(

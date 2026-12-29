@@ -3704,6 +3704,160 @@ def test_rkas_sync_restores_matching_removed_draft_and_deletes_unmatched(spj_cli
     assert rows[0]["is_removed"] is False
     assert rows[0]["monthly_volumes"][6] == 1
     assert rows[0]["unit_price"] == 83100
+    assert reloaded.json()["source_synced_after_draft"] is True
+
+
+def test_rkas_sync_restores_zero_volume_corrupt_draft_and_preserves_blank_row(spj_client):
+    sync_payload = {
+        "data": [
+            {
+                "fiscal_year": 2026,
+                "source_fund_id": "1",
+                "source_fund_name": "BOSP Reguler",
+                "budget_id": "budget-2026-zero-restore",
+                "items": [
+                    {
+                        "item_id": "arkas-83100",
+                        "activity_code": "03.03",
+                        "activity_name": "Pengadaan  Buku",
+                        "account_code": "5.2.05.01.01.0001",
+                        "account_name": "Belanja Modal Buku",
+                        "description": "Buku  Koleksi",
+                        "month": 7,
+                        "volume": 1,
+                        "unit": "Eksemplar",
+                        "unit_price": 83100,
+                        "amount": 83100,
+                    },
+                ],
+            }
+        ]
+    }
+    assert spj_client.post("/api/rkas/sync", json=sync_payload).status_code == 200
+
+    base_params = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-2026-zero-restore",
+    }
+    saved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_params,
+            "items": [
+                {
+                    "source_item_id": "arkas-83100",
+                    "activity_code": "03.03",
+                    "activity_name": "Pengadaan Buku",
+                    "explanation": "Buku Guru",
+                    "nama_barang_custom": "Buku Paket",
+                    "unit": "Eksemplar",
+                    "monthly_volumes": [0] * 12,
+                    "unit_price": 83100,
+                    "is_removed": False,
+                },
+                {
+                    "activity_code": "03.03",
+                    "activity_name": "Draft Baru",
+                    "nama_barang_custom": "Baris Manual Kosong",
+                    "unit": "Eksemplar",
+                    "monthly_volumes": [0] * 12,
+                    "unit_price": 1000,
+                    "is_removed": False,
+                },
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert spj_client.post("/api/rkas/sync", json=sync_payload).status_code == 200
+    reloaded = spj_client.get("/api/rkas/draft/items", params=base_params)
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["source_synced_after_draft"] is True
+    rows = reloaded.json()["data"]
+    assert len(rows) == 2
+    restored = next(row for row in rows if row["source_item_id"] == "arkas-83100")
+    assert restored["is_removed"] is False
+    assert restored["monthly_volumes"][6] == 1
+    assert restored["unit_price"] == 83100
+    assert restored["explanation"] == "Buku Guru"
+    assert restored["nama_barang_custom"] == "Buku Paket"
+    manual = next(row for row in rows if row["nama_barang_custom"] == "Baris Manual Kosong")
+    assert manual["monthly_volumes"] == [0] * 12
+
+
+def test_rkas_sync_restores_removed_draft_by_whitespace_normalized_five_identity(spj_client):
+    sync_payload = {
+        "data": [
+            {
+                "fiscal_year": 2026,
+                "source_fund_id": "1",
+                "source_fund_name": "BOSP Reguler",
+                "budget_id": "budget-2026-norm-restore",
+                "items": [
+                    {
+                        "item_id": "arkas-new-id",
+                        "activity_code": "03.03",
+                        "activity_name": "Pengadaan  Buku",
+                        "account_code": "5.2.05.01.01.0001",
+                        "account_name": "Belanja Modal Buku",
+                        "description": "Buku  Koleksi",
+                        "month": 7,
+                        "volume": 1,
+                        "unit": "Eksemplar",
+                        "unit_price": 83100,
+                        "amount": 83100,
+                    },
+                ],
+            }
+        ]
+    }
+    assert spj_client.post("/api/rkas/sync", json=sync_payload).status_code == 200
+
+    base_params = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-2026-norm-restore",
+    }
+    saved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_params,
+            "items": [
+                {
+                    "source_item_id": "arkas-old-id",
+                    "source_snapshot": {
+                        "activity_name": "Pengadaan Buku",
+                        "account_code": "5.2.05.01.01.0001",
+                        "source_description": "Buku Koleksi",
+                        "unit": "Eksemplar",
+                        "unit_price": 83100,
+                    },
+                    "activity_code": "03.03",
+                    "activity_name": "Pengadaan Buku",
+                    "explanation": "Buku Guru",
+                    "nama_barang_custom": "Buku Paket",
+                    "unit": "Eksemplar",
+                    "monthly_volumes": [0] * 12,
+                    "unit_price": 83100,
+                    "is_removed": True,
+                },
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    assert spj_client.post("/api/rkas/sync", json=sync_payload).status_code == 200
+    reloaded = spj_client.get("/api/rkas/draft/items", params=base_params)
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["source_synced_after_draft"] is True
+    rows = reloaded.json()["data"]
+    assert len(rows) == 1
+    assert rows[0]["source_item_id"] == "arkas-new-id"
+    assert rows[0]["is_removed"] is False
+    assert rows[0]["monthly_volumes"][6] == 1
+    assert rows[0]["explanation"] == "Buku Guru"
+    assert rows[0]["nama_barang_custom"] == "Buku Paket"
 
 
 def test_draft_rkas_bosp_rules_are_saved_per_school_type(spj_client):

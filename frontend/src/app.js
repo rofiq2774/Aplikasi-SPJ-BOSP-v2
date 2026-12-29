@@ -23,7 +23,6 @@ import {
   latestActiveRkasContexts,
 } from "./rkasContexts.mjs";
 import {
-  appendMissingDraftRkasBaseItems,
   buildDraftRkasExcelRows,
   draftRkasArkasName,
   draftRkasBarangScopePriority as getDraftRkasBarangScopePriority,
@@ -38,6 +37,7 @@ import {
   draftRkasSourceItemKey,
   hasDraftRkasDuplicate,
   hasDraftRkasPriceChange,
+  insertMissingDraftRkasBaseItems,
   replaceDraftRkasReferenceScope,
   reconcileDeletedDraftRkasItemsAfterSync,
   selectActiveDraftRowForBase,
@@ -2331,6 +2331,11 @@ async function loadDraftRkas({ refreshBku = false, syncContext = null } = {}) {
         base,
         savedDraftRows,
         normalizeDraftRkasNumber,
+        {
+          ignoreZeroVolume:
+            !refreshBku &&
+            Boolean(draftResult.source_synced_after_draft || preserveUnsavedDraft),
+        },
       );
       if (!savedRow) return base;
 
@@ -2432,13 +2437,19 @@ async function loadDraftRkas({ refreshBku = false, syncContext = null } = {}) {
       const reconciled = reconcileDraftRkasBkuRows(
         reconciledRemoved.items,
       );
-      const merged = appendMissingDraftRkasBaseItems(
+      const merged = insertMissingDraftRkasBaseItems(
         reconciled.items,
         draftRkasBaseItems,
         findDraftRkasBaseItem,
         createDraftRkasItemsFromBaseItems,
       );
       draftRkasItems = merged.items;
+      if (merged.addedCount > 0) {
+        showToast(
+          "Info!",
+          `${merged.addedCount} baris dari ARKAS dipulihkan ke Draft RKAS. Klik Simpan Draft untuk menyimpan permanen.`,
+        );
+      }
       draftRkasDirty =
         preserveUnsavedDraft ||
         reconciledRemoved.removedCount > 0 ||

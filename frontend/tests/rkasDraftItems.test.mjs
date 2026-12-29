@@ -17,6 +17,7 @@ import {
   findDraftRkasBaseItemBySourceId,
   hasDraftRkasPriceChange,
   hasDraftRkasDuplicate,
+  insertMissingDraftRkasBaseItems,
   replaceDraftRkasReferenceScope,
   reconcileDeletedDraftRkasItemsAfterSync,
   selectActiveDraftRowForBase,
@@ -999,4 +1000,64 @@ test("selectActiveDraftRowForBase prefers active row over removed row", () => {
   ]);
   assert.equal(matchingRows.length, 1);
   assert.equal(savedRow, activeRow);
+});
+
+test("selectActiveDraftRowForBase ignores zero-volume rows when ignoreZeroVolume is enabled", () => {
+  const sourceBase = {
+    item_id: "item-zero-corrupt",
+    unit_price: 83100,
+    monthly_volumes: [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+  };
+  const zeroRow = {
+    source_item_id: "item-zero-corrupt",
+    unit_price: 83100,
+    monthly_volumes: Array(12).fill(0),
+    is_removed: false,
+  };
+
+  const ignored = selectActiveDraftRowForBase(sourceBase, [zeroRow], undefined, {
+    ignoreZeroVolume: true,
+  });
+  assert.equal(ignored.matchingRows.length, 0);
+  assert.equal(ignored.savedRow, undefined);
+
+  const keptWithoutOption = selectActiveDraftRowForBase(sourceBase, [zeroRow]);
+  assert.equal(keptWithoutOption.matchingRows.length, 1);
+  assert.equal(keptWithoutOption.savedRow, zeroRow);
+});
+
+test("insertMissingDraftRkasBaseItems restores 83100 between 82300 and 84700 in the same group", () => {
+  const b81500 = { item_id: "id-81500", activity_name: "Pengadaan Buku", account_code: "5.2.05.01.01.0001", unit_price: 81500, monthly_volumes: [0,0,0,0,0,0,1,0,0,0,0,0] };
+  const b82300 = { item_id: "id-82300", activity_name: "Pengadaan Buku", account_code: "5.2.05.01.01.0001", unit_price: 82300, monthly_volumes: [0,0,0,0,0,0,2,0,0,0,0,0] };
+  const b83100 = { item_id: "id-83100", activity_name: "Pengadaan Buku", account_code: "5.2.05.01.01.0001", unit_price: 83100, monthly_volumes: [0,0,0,0,0,0,1,0,0,0,0,0] };
+  const b84700 = { item_id: "id-84700", activity_name: "Pengadaan Buku", account_code: "5.2.05.01.01.0001", unit_price: 84700, monthly_volumes: [0,0,0,0,0,0,1,0,0,0,0,0] };
+  const bOther = { item_id: "id-other", activity_name: "Kegiatan Lain", account_code: "5.1.02", unit_price: 50000, monthly_volumes: [1,0,0,0,0,0,0,0,0,0,0,0] };
+
+  const baseItems = [b81500, b82300, b83100, b84700, bOther];
+  const draftItems = [
+    { source_item_id: "id-81500", activity_name: "Pengadaan Buku", kode_rekening: "5.2.05.01.01.0001", unit_price: 81500 },
+    { source_item_id: "id-82300", activity_name: "Pengadaan Buku", kode_rekening: "5.2.05.01.01.0001", unit_price: 82300 },
+    { source_item_id: "id-84700", activity_name: "Pengadaan Buku", kode_rekening: "5.2.05.01.01.0001", unit_price: 84700 },
+    { source_item_id: "id-other", activity_name: "Kegiatan Lain", kode_rekening: "5.1.02", unit_price: 50000 },
+  ];
+
+  const merged = insertMissingDraftRkasBaseItems(
+    draftItems,
+    baseItems,
+    (item) => baseItems.find((b) => b.item_id === item.source_item_id) || null,
+    (missing) =>
+      missing.map((b) => ({
+        source_item_id: b.item_id,
+        activity_name: b.activity_name,
+        kode_rekening: b.account_code,
+        unit_price: b.unit_price,
+        monthly_volumes: [...b.monthly_volumes],
+      })),
+  );
+
+  assert.equal(merged.addedCount, 1);
+  assert.deepEqual(
+    merged.items.map((item) => item.unit_price),
+    [81500, 82300, 83100, 84700, 50000],
+  );
 });

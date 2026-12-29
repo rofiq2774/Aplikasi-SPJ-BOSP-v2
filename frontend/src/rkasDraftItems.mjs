@@ -477,15 +477,26 @@ export function selectActiveDraftRowForBase(
     const number = Number(value);
     return Number.isFinite(number) ? number : 0;
   },
+  options = {},
 ) {
+  const ignoreZeroVolume = Boolean(options?.ignoreZeroVolume);
+  const baseHasVolume = Array.isArray(base?.monthly_volumes)
+    ? base.monthly_volumes.some((volume) => Number(volume) > 0)
+    : false;
   const sourceId = String(base?.item_id || "").trim();
-  const matchingRows = (savedDraftRows || []).filter(
-    (row) =>
-      !row?.is_removed &&
-      !row?._removed &&
-      sourceId &&
-      String(row.source_item_id || "").trim() === sourceId,
-  );
+  const matchingRows = (savedDraftRows || []).filter((row) => {
+    if (row?.is_removed || row?._removed) return false;
+    if (!sourceId || String(row.source_item_id || "").trim() !== sourceId) {
+      return false;
+    }
+    if (ignoreZeroVolume && baseHasVolume) {
+      const rowHasVolume = Array.isArray(row.monthly_volumes)
+        ? row.monthly_volumes.some((volume) => Number(volume) > 0)
+        : false;
+      if (!rowHasVolume) return false;
+    }
+    return true;
+  });
   const savedRow =
     matchingRows.find(
       (row) => normalizeNumber(row.unit_price) === normalizeNumber(base.unit_price),
@@ -499,4 +510,49 @@ export function selectActiveDraftRowForBase(
     ) ||
     matchingRows[0];
   return { matchingRows, savedRow };
+}
+
+export function insertMissingDraftRkasBaseItems(
+  draftItems,
+  baseItems,
+  findBaseItem,
+  createDraftItems,
+) {
+  const merged = appendMissingDraftRkasBaseItems(
+    draftItems,
+    baseItems,
+    findBaseItem,
+    createDraftItems,
+  );
+  if (!merged.addedCount) return merged;
+
+  const normalize = (value) =>
+    String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const groupKey = (item) =>
+    `${normalize(item?.activity_name)}|${normalize(item?.kode_rekening || item?.account_code || item?.source_snapshot?.account_code)}`;
+
+  const result = merged.items.slice(0, draftItems.length);
+  const additions = merged.items.slice(draftItems.length);
+  for (const added of additions) {
+    const key = groupKey(added);
+    const addedPrice = Number(added?.unit_price) || 0;
+    let lastGroupIndex = -1;
+    let insertIndex = -1;
+    for (let i = 0; i < result.length; i += 1) {
+      if (groupKey(result[i]) !== key) continue;
+      lastGroupIndex = i;
+      const existingPrice = Number(result[i]?.unit_price) || 0;
+      if (existingPrice > addedPrice && insertIndex === -1) {
+        insertIndex = i;
+      }
+    }
+    if (insertIndex !== -1) {
+      result.splice(insertIndex, 0, added);
+    } else if (lastGroupIndex !== -1) {
+      result.splice(lastGroupIndex + 1, 0, added);
+    } else {
+      result.push(added);
+    }
+  }
+  return { items: result, addedCount: merged.addedCount };
 }

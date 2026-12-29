@@ -9,11 +9,15 @@ import {
 } from "./spjConfig.js";
 import { parseTanggalToDate } from "./dateUtils.mjs";
 import {
-  calculateRkasAnnualSavings,
   calculateRkasPaguBalance,
   calculateRkasStagePercent,
 } from "./rkasSavings.mjs";
-import { applyBkuRealizationsToRkasItems } from "./rkasRealization.mjs";
+import {
+  applyBkuRealizationsToRkasItems,
+  calculateRkasDraftLineAmount,
+  calculateRkasDraftMonthAmount,
+  enrichBkuActivityNames,
+} from "./rkasRealization.mjs";
 import {
   groupRkasContexts,
   latestActiveRkasContexts,
@@ -21,13 +25,22 @@ import {
 import {
   appendMissingDraftRkasBaseItems,
   buildDraftRkasExcelRows,
-  clearLegacyDraftRkasSourceExplanation,
-  draftRkasDuplicateKey,
+  draftRkasArkasName,
+  draftRkasBarangScopePriority as getDraftRkasBarangScopePriority,
+  draftRkasDuplicateMatches,
+  draftRkasSourceIdentity,
+  draftRkasIdentityForMatching,
+  draftRkasSyncIdentityMatches,
+  draftRkasSearchText,
+  filterActiveDraftRkasItems,
+  filterDraftRkasReferencesForContext,
+  findDraftRkasReferenceForBaseItem as findDraftRkasMasterReference,
   draftRkasSourceItemKey,
-  findDraftRkasBaseItemBySourceId,
   hasDraftRkasDuplicate,
   hasDraftRkasPriceChange,
+  replaceDraftRkasReferenceScope,
   reconcileDeletedDraftRkasItemsAfterSync,
+  sortDraftRkasBarangReferences,
 } from "./rkasDraftItems.mjs";
 import {
   draftRkasFilterKey,
@@ -327,6 +340,9 @@ let masterKegiatanVisible = [];
 let masterBarangArkas = [];
 let masterBarangArkasVisible = [];
 let masterBarangArkasLoaded = false;
+let masterBarangArkasLatestLoaded = false;
+let masterBarangArkasScopes = [];
+const masterBarangArkasLoadedScopes = new Set();
 let masterBarangArkasPage = 0;
 const MASTER_BARANG_PAGE_SIZE = 100;
 let masterRekeningBelanja = [];
@@ -348,12 +364,11 @@ let draftRkasLoadedContextKey = "";
 let draftRkasItems = [];
 let draftRkasBudget = 0;
 let draftRkasBaseItems = [];
-let draftRkasHistoryBaseItems = [];
-let draftRkasHistoryContextCount = 0;
 let draftRkasBkuItems = [];
 let draftRkasBkuHistoryWarning = "";
 let draftRkasActivities = [];
 let draftRkasSortedBarangCache = null;
+let draftRkasBaseReferenceCache = new WeakMap();
 let draftRkasActiveSuggestionInput = null;
 let draftRkasDirty = false;
 let draftRkasSearchQuery = "";
@@ -747,7 +762,26 @@ async function loadMasterKegiatan() {
   }
 }
 
-async function loadMasterBarangArkas() {
+async function loadMasterBarangArkas(
+  scope = null,
+  force = false,
+  includeAll = false,
+) {
+  const scoped =
+    scope?.fiscal_year != null && scope?.source_fund_id != null;
+  const latest = !scoped && !includeAll;
+  const scopeKey = scoped
+    ? `${Number(scope.fiscal_year)}:${String(scope.source_fund_id || "")}`
+    : "";
+  if (
+    !force &&
+    (masterBarangArkasLoaded ||
+      (scoped && masterBarangArkasLoadedScopes.has(scopeKey)) ||
+      (latest && masterBarangArkasLatestLoaded))
+  ) {
+    return;
+  }
+
   const listContainer = document.getElementById("barang-list");
   const countSpan = document.getElementById("barang-count");
   if (countSpan) countSpan.textContent = "—";
@@ -760,7 +794,20 @@ async function loadMasterBarangArkas() {
   }
 
   try {
-    const response = await apiFetch(`${API_BASE}/master-barang-arkas`);
+    const params = new URLSearchParams();
+    if (scoped) {
+      params.set("fiscal_year", String(scope.fiscal_year));
+      params.set(
+        "source_fund_id",
+        String(scope.source_fund_id || "unspecified"),
+      );
+    } else if (latest) {
+      params.set("latest_scope", "true");
+    }
+    const query = params.toString();
+    const response = await apiFetch(
+      `${API_BASE}/master-barang-arkas${query ? `?${query}` : ""}`,
+    );
     const result = await response.json();
     if (!response.ok) {
       throw new Error(result.detail || "Gagal memuat referensi barang.");
@@ -768,20 +815,58 @@ async function loadMasterBarangArkas() {
     if (!Array.isArray(result.data)) {
       throw new Error("Respons referensi barang tidak valid.");
     }
-    masterBarangArkas = result.data;
-    draftRkasSortedBarangCache = null;
-    masterBarangArkasLoaded = true;
+    if (scoped) {
+      masterBarangArkas = replaceDraftRkasReferenceScope(
+        masterBarangArkas,
+        result.data,
+        scope,
+      );
+      masterBarangArkasLoadedScopes.add(scopeKey);
+    } else if (latest) {
+      const latestScope = result.scopes?.[0] || result.data[0];
+      if (latestScope) {
+        masterBarangArkas = replaceDraftRkasReferenceScope(
+          masterBarangArkas,
+          result.data,
+          latestScope,
+        );
+        masterBarangArkasLoadedScopes.add(
+          `${Number(latestScope.fiscal_year)}:${String(latestScope.source_fund_id || "")}`,
+        );
+      } else if (!masterBarangArkasLoaded) {
+        masterBarangArkas = [];
+        masterBarangArkasLoadedScopes.clear();
+      }
+      masterBarangArkasLatestLoaded = true;
+    } else {
+      masterBarangArkas = result.data;
+      masterBarangArkasLoaded = true;
+    }
+    if (!scoped && Array.isArray(result.scopes)) {
+      masterBarangArkasScopes = result.scopes;
+    } else if (scoped) {
+      masterBarangArkasScopes = [
+        ...masterBarangArkasScopes.filter(
+          (item) =>
+            Number(item.fiscal_year) !== Number(scope.fiscal_year) ||
+            String(item.source_fund_id || "") !==
+              String(scope.source_fund_id || ""),
+        ),
+        scope,
+      ];
+    }
+    invalidateDraftRkasReferenceCaches();
     const scopeSelect = document.getElementById("barang-scope-filter");
     if (scopeSelect) {
       const previous = scopeSelect.value || "all";
-      const scopes = [
-        ...new Map(
-          masterBarangArkas.map((item) => [
-            `${item.fiscal_year}:${item.source_fund_id}`,
-            item,
-          ]),
-        ).values(),
-      ];
+      const scopesByKey = new Map(
+        masterBarangArkasScopes.map((item) => [
+          `${item.fiscal_year}:${item.source_fund_id}`,
+          item,
+        ]),
+      );
+      if (scoped) scopesByKey.set(scopeKey, scope);
+      const scopes = [...scopesByKey.values()];
       scopeSelect.replaceChildren(
         new Option("Semua tahun / sumber dana", "all"),
         ...scopes.map(
@@ -792,10 +877,22 @@ async function loadMasterBarangArkas() {
             ),
         ),
       );
-      if (
-        [...scopeSelect.options].some((option) => option.value === previous)
+      const previousIsAvailable = [...scopeSelect.options].some(
+        (option) => option.value === previous,
+      );
+      if (previous !== "all" && previousIsAvailable) {
+        scopeSelect.value = previous;
+      } else if (latest && scopes.length) {
+        scopeSelect.value = scopeFilterValue(scopes[0]);
+      } else if (
+        previousIsAvailable &&
+        (includeAll || scoped || previous === "all")
       ) {
         scopeSelect.value = previous;
+      } else if (scopes.length) {
+        scopeSelect.value = scopeFilterValue(scopes[0]);
+      } else {
+        scopeSelect.value = "all";
       }
     }
     renderMasterBarangArkas(0);
@@ -811,6 +908,17 @@ async function loadMasterBarangArkas() {
     }
     showToast("Error!", error.message || "Gagal memuat referensi barang.");
   }
+}
+
+async function changeMasterBarangScope() {
+  const scopeSelect = document.getElementById("barang-scope-filter");
+  const selectedScope = scopeSelect?.value || "all";
+  if (selectedScope === "all") {
+    await loadMasterBarangArkas(null, false, true);
+  } else {
+    await loadMasterBarangArkas(scopeFilterParams(selectedScope));
+  }
+  renderMasterBarangArkas(0);
 }
 
 // Save pengaturan
@@ -1293,6 +1401,10 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
       "Memuat ulang data terkait",
       "Memperbarui BKU, SPJ, dan rekap pajak.",
     );
+    const draftRefreshed = await loadDraftRkas({
+      refreshBku: true,
+      syncContext: context,
+    });
     await loadFiscalContexts();
     await loadDataBKU();
     await loadKwitansiList();
@@ -1302,14 +1414,17 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
       keep: "Data lama dipertahankan; NTPN kosong dilengkapi dari ARKAS",
       update: "Hanya item dengan waktu update ARKAS yang lebih baru diperbarui",
     }[mode];
+    const draftRefreshMessage = draftRefreshed
+      ? " Draft RKAS dihitung ulang berdasarkan BKU terbaru."
+      : " Draft RKAS belum dapat dihitung ulang; buka Draft RKAS dan coba segarkan kembali.";
     renderAsyncPanel(
       syncStatus,
       "success",
       "Sinkronisasi ARKAS selesai",
-      `${result.saved_count} transaksi disimpan dan data terkait diperbarui.`,
+      `${result.saved_count} transaksi disimpan dan data terkait diperbarui.${draftRefreshMessage}`,
     );
     showToast(
-      "Berhasil!",
+      !draftRefreshed ? "Warning!" : "Berhasil!",
       `${modeDescription}. ${result.saved_count} baris diimpor, ` +
         `${result.updated_count || 0} baris diperbarui, ` +
         `${result.deleted_count} baris diganti/dihapus, ` +
@@ -1317,7 +1432,7 @@ async function syncArkas(contextFilterId = "bku-scope-filter") {
         `${result.saved_tax_count || 0} data pajak disimpan dan ` +
         `${result.updated_tax_count || 0} data pajak diperbarui. ` +
         `${result.synced_kwitansi_count} SPJ diperbarui dan ` +
-        `${result.created_kwitansi_count} SPJ dibuat.`,
+        `${result.created_kwitansi_count} SPJ dibuat.${draftRefreshMessage}`,
     );
   } catch (error) {
     renderAsyncPanel(
@@ -1429,6 +1544,7 @@ async function syncRkasData() {
       );
     }
 
+    draftRkasLoadedContextKey = "";
     await loadRkasContexts();
     rkasSelectedContext = null;
     rkasItems = [];
@@ -1876,10 +1992,10 @@ function renderRkasReport() {
     </div>`;
 }
 
-async function loadDraftRkas() {
+async function loadDraftRkas({ refreshBku = false, syncContext = null } = {}) {
   const contextSelect = document.getElementById("draft-rkas-context-filter");
   const container = document.getElementById("draft-rkas-list");
-  if (!contextSelect || !container) return;
+  if (!contextSelect || !container) return false;
 
   const previousContext = draftRkasContext;
   try {
@@ -1915,20 +2031,43 @@ async function loadDraftRkas() {
     } else if (selectableRkasContexts.length) {
       contextSelect.value = scopeFilterValue(selectableRkasContexts[0]);
     }
+    if (syncContext) {
+      const targetContext =
+        selectableRkasContexts.find(
+          (item) =>
+            Number(item.fiscal_year) === Number(syncContext.fiscal_year) &&
+            String(item.source_fund_id) ===
+              String(syncContext.source_fund_id) &&
+            String(item.budget_id) === String(syncContext.budget_id),
+        ) ||
+        selectableRkasContexts.find(
+          (item) =>
+            Number(item.fiscal_year) === Number(syncContext.fiscal_year) &&
+            String(item.source_fund_id) ===
+              String(syncContext.source_fund_id),
+        );
+      if (
+        targetContext &&
+        (!draftRkasDirty ||
+          (previousContext &&
+            scopeFilterValue(previousContext) ===
+              scopeFilterValue(targetContext)))
+      ) {
+        contextSelect.value = scopeFilterValue(targetContext);
+      }
+    }
 
     if (!selectableRkasContexts.length) {
       if (draftRkasDirty && previousContext) {
         showToast(
           "Tidak ditemukan revisi RKAS aktif. Draft yang belum disimpan tetap dipertahankan.",
         );
-        return;
+        return false;
       }
       draftRkasContext = null;
       draftRkasLoadedContextKey = "";
       draftRkasItems = [];
       draftRkasBudget = 0;
-      draftRkasHistoryBaseItems = [];
-      draftRkasHistoryContextCount = 0;
       draftRkasBkuItems = [];
       draftRkasBkuHistoryWarning = "";
       draftRkasDirty = false;
@@ -1936,7 +2075,7 @@ async function loadDraftRkas() {
         ? '<div style="padding:24px;text-align:center;color:#64748b;">Tidak ditemukan revisi RKAS aktif. Sinkronkan data RKAS terbaru.</div>'
         : '<div style="padding:24px;text-align:center;color:#64748b;">Belum ada data RKAS. Sinkronkan data RKAS terlebih dahulu.</div>';
       updateDraftRkasTotals();
-      return;
+      return false;
     }
 
     const selectedValue = contextSelect.value;
@@ -1953,7 +2092,7 @@ async function loadDraftRkas() {
       ))
     ) {
       contextSelect.value = scopeFilterValue(previousContext);
-      return;
+      return false;
     }
 
     const scope = selectedValue ? scopeFilterParams(selectedValue) : null;
@@ -1970,30 +2109,43 @@ async function loadDraftRkas() {
       draftRkasLoadedContextKey = "";
       draftRkasItems = [];
       draftRkasBudget = 0;
-      draftRkasHistoryBaseItems = [];
-      draftRkasHistoryContextCount = 0;
       draftRkasBkuItems = [];
       draftRkasBkuHistoryWarning = "";
       draftRkasDirty = false;
       container.innerHTML =
         '<div style="padding:24px;text-align:center;color:#64748b;">Pilih konteks RKAS untuk mulai membuat draft.</div>';
       updateDraftRkasTotals();
-      return;
+      return false;
     }
 
-    if (draftRkasLoadedContextKey === selectedValue) {
+    if (draftRkasLoadedContextKey === selectedValue && !refreshBku) {
       draftRkasContext = context;
-      return;
+      return true;
     }
 
     if (
       draftRkasDirty &&
       previousContext &&
-      scopeFilterValue(previousContext) === selectedValue
+      scopeFilterValue(previousContext) === selectedValue &&
+      !refreshBku
     ) {
       draftRkasContext = context;
-      return;
+      return true;
     }
+
+    const preserveUnsavedDraft = Boolean(
+      refreshBku &&
+        draftRkasDirty &&
+        previousContext &&
+        scopeFilterValue(previousContext) === selectedValue,
+    );
+    const unsavedDraftRows = preserveUnsavedDraft
+      ? draftRkasItems.map((item) => {
+          const row = { ...item };
+          delete row._base_item;
+          return row;
+        })
+      : null;
 
     if (
       previousContext &&
@@ -2001,19 +2153,15 @@ async function loadDraftRkas() {
     ) {
       draftRkasItems = [];
       draftRkasBudget = 0;
-      draftRkasHistoryBaseItems = [];
-      draftRkasHistoryContextCount = 0;
       draftRkasBkuItems = [];
       draftRkasBkuHistoryWarning = "";
       draftRkasDirty = false;
       draftRkasLoadedContextKey = "";
     }
     draftRkasContext = context;
-    draftRkasHistoryBaseItems = [];
-    draftRkasHistoryContextCount = 0;
     draftRkasBkuItems = [];
     draftRkasBkuHistoryWarning = "";
-    draftRkasSortedBarangCache = null;
+    invalidateDraftRkasReferenceCaches();
     renderAsyncPanel(
       container,
       "loading",
@@ -2082,7 +2230,7 @@ async function loadDraftRkas() {
         );
         if (historyBkuResult.canceled) {
           draftRkasBkuHistoryWarning =
-            "Pembacaan BKU seluruh revisi dibatalkan; selisih mungkin belum lengkap.";
+            "Pembacaan BKU seluruh revisi dibatalkan; realisasi Draft mungkin belum lengkap.";
         } else if (Array.isArray(historyBkuResult.transactions)) {
           draftRkasBkuItems = historyBkuResult.transactions;
         } else {
@@ -2090,11 +2238,11 @@ async function loadDraftRkas() {
         }
       } else {
         draftRkasBkuHistoryWarning =
-          "Database ARKAS belum tersedia; BKU historis belum dihitung.";
+          "Database ARKAS belum tersedia; realisasi dari revisi lama mungkin belum termuat.";
       }
     } else {
       draftRkasBkuHistoryWarning =
-        "BKU historis perlu dibaca melalui aplikasi desktop ARKAS.";
+        "BKU lintas revisi belum tersedia; realisasi Draft mungkin belum lengkap.";
     }
     const activityReferences = activitiesResult.data || [];
     const scopedActivities = activityReferences.filter(
@@ -2125,6 +2273,11 @@ async function loadDraftRkas() {
       });
     }
     draftRkasActivities = [...activitiesByName.values()];
+    draftRkasBkuItems = enrichBkuActivityNames(draftRkasBkuItems, [
+      ...scopedActivities,
+      ...rkasActivities,
+      ...globalActivities,
+    ]);
     const detailTotal = (budgetResult.data || []).reduce(
       (total, item) => total + (Number(item.amount) || 0),
       0,
@@ -2132,8 +2285,43 @@ async function loadDraftRkas() {
     const syncedPagu = Number(budgetResult.context.pagu);
     draftRkasBudget =
       Number.isFinite(syncedPagu) && syncedPagu > 0 ? syncedPagu : detailTotal;
-    draftRkasBaseItems = applyBkuRealizationsToRkasItems(
-      aggregateDraftRkasBaseItems(budgetResult.data || []),
+    const sourceRkasBaseItems = aggregateDraftRkasBaseItems(
+      budgetResult.data || [],
+    );
+    draftRkasBaseItems = sourceRkasBaseItems;
+    if (!masterBarangArkasLoaded) {
+      await loadMasterBarangArkas({
+        fiscal_year: context.fiscal_year,
+        source_fund_id: context.source_fund_id,
+        source_fund_name: context.source_fund_name,
+      });
+    }
+    const savedDraftRows = preserveUnsavedDraft
+      ? unsavedDraftRows
+      : (draftResult.data || []).map((item) => ({
+          ...item,
+          activity_code:
+            item.activity_code ||
+            draftRkasActivities.find(
+              (activity) =>
+                activity.nama_kegiatan === (item.activity_name || ""),
+            )?.kode_kegiatan ||
+            "",
+          activity_name: item.activity_name || "",
+          explanation: item.explanation || "",
+          nama_barang_custom: item.nama_barang_custom || "",
+          monthly_volumes: Array.from(
+            { length: 12 },
+            (_, index) => Number(item.monthly_volumes?.[index]) || 0,
+          ),
+          unit_price:
+            item.unit_price === null || item.unit_price === undefined
+              ? null
+              : Number(item.unit_price),
+          is_removed: Boolean(item.is_removed),
+        }));
+    const initiallyCalculatedBaseItems = applyBkuRealizationsToRkasItems(
+      sourceRkasBaseItems,
       draftRkasBkuItems,
       {
         fiscalYear: context.fiscal_year,
@@ -2141,88 +2329,131 @@ async function loadDraftRkas() {
         budgetId: context.budget_id,
       },
     );
-    const historyContextsByScope = new Map(
-      rkasContexts
-        .filter(
-          (item) =>
-            Number(item.fiscal_year) === Number(context.fiscal_year) &&
-            String(item.source_fund_id) === String(context.source_fund_id),
-        )
-        .map((item) => [scopeFilterValue(item), item]),
+    const initialBaseById = new Map(
+      initiallyCalculatedBaseItems.map((base) => [
+        String(base.item_id || "").trim(),
+        base,
+      ]),
     );
-    historyContextsByScope.set(scopeFilterValue(context), context);
-    const historyRows = await Promise.all(
-      [...historyContextsByScope.values()].map(async (historyContext) => {
-        if (String(historyContext.budget_id) === String(context.budget_id)) {
-          return { context: historyContext, rows: budgetResult.data || [] };
+    const plannedBaseItems = sourceRkasBaseItems.map((base) => {
+      const sourceId = String(base.item_id || "").trim();
+      const matchingRows = savedDraftRows.filter(
+        (row) =>
+          sourceId &&
+          String(row.source_item_id || "").trim() === sourceId,
+      );
+      const savedRow =
+        matchingRows.find(
+          (row) =>
+            normalizeDraftRkasNumber(row.unit_price) ===
+            normalizeDraftRkasNumber(base.unit_price),
+        ) ||
+        matchingRows.find(
+          (row) =>
+            row.source_snapshot?.unit_price !== null &&
+            row.source_snapshot?.unit_price !== undefined &&
+            normalizeDraftRkasNumber(row.unit_price) ===
+              normalizeDraftRkasNumber(row.source_snapshot.unit_price),
+        ) ||
+        matchingRows.find((row) => !row.is_removed) ||
+        matchingRows[0];
+      if (!savedRow) return base;
+
+      const initialBase = initialBaseById.get(sourceId);
+      const transactionMonthVolumes = Array(12).fill(0);
+      for (const detail of initialBase?.bku_realization_details || []) {
+        const monthIndex = Number(detail.transaction_month) - 1;
+        if (monthIndex >= 0 && monthIndex < 12) {
+          transactionMonthVolumes[monthIndex] +=
+            Number(detail.volume) || 0;
         }
-        const historyParams = new URLSearchParams({
-          fiscal_year: String(historyContext.fiscal_year),
-          source_fund_id: historyContext.source_fund_id,
-          budget_id: historyContext.budget_id,
-        });
-        const response = await apiFetch(
-          `${API_BASE}/rkas/items?${historyParams}`,
-        );
-        const result = await response.json();
-        if (
-          !response.ok ||
-          result.status !== "success" ||
-          !Array.isArray(result.data)
-        ) {
-          throw new Error(
-            result.detail ||
-              `Gagal memuat RKAS ${historyContext.revision_label || "riwayat"}.`,
-          );
-        }
-        return { context: historyContext, rows: result.data };
-      }),
-    );
-    draftRkasHistoryContextCount = historyRows.length;
-    draftRkasHistoryBaseItems = historyRows.flatMap(
-      ({ context: historyContext, rows }) =>
-        aggregateDraftRkasBaseItems(rows).map((item) => ({
-          ...item,
-          fiscal_year: Number(historyContext.fiscal_year),
-          source_fund_id: historyContext.source_fund_id,
-          budget_id: historyContext.budget_id,
-          revision: Number(historyContext.revision) || 0,
-        })),
-    );
-    if (!masterBarangArkasLoaded) await loadMasterBarangArkas();
-    const savedDraftItems = draftResult.data || [];
-    const savedDraftRows = savedDraftItems.map((item) => ({
-      ...item,
-      activity_code:
-        item.activity_code ||
-        draftRkasActivities.find(
-          (activity) => activity.nama_kegiatan === (item.activity_name || ""),
-        )?.kode_kegiatan ||
-        "",
-      activity_name: item.activity_name || "",
-      explanation: item.explanation || "",
-      nama_barang_custom: item.nama_barang_custom || "",
-      monthly_volumes: Array.from(
+      }
+      const savedVolumes = Array.from(
         { length: 12 },
-        (_, index) => Number(item.monthly_volumes?.[index]) || 0,
-      ),
-      unit_price:
-        item.unit_price === null || item.unit_price === undefined
-          ? null
-          : Number(item.unit_price),
-      is_removed: Boolean(item.is_removed),
-    }));
-    if (savedDraftRows.length) {
-      const reconciledRemoved = draftResult.source_synced_after_draft
-        ? reconcileDeletedDraftRkasItemsAfterSync(
-            savedDraftRows,
-            findDraftRkasBaseItem,
-          )
-        : {
-            items: savedDraftRows,
-            reactivatedCount: 0,
-            removedCount: 0,
+        (_, index) => Number(savedRow.monthly_volumes?.[index]) || 0,
+      );
+      const sameVolumes = (left, right) =>
+        left.every((volume, index) => volume === (Number(right[index]) || 0));
+      const legacyRealizedRow =
+        initialBase?.has_bku_realization &&
+        savedVolumes.some(
+          (volume, index) =>
+            volume !== (Number(initialBase.monthly_volumes[index]) || 0),
+        ) &&
+        sameVolumes(savedVolumes, transactionMonthVolumes) &&
+        (initialBase.bku_realization_details || []).some(
+          (detail) =>
+            normalizeDraftRkasNumber(savedRow.unit_price) ===
+            normalizeDraftRkasNumber(detail.unit_price),
+        );
+      if (legacyRealizedRow) {
+        return {
+          ...base,
+          monthly_volumes: [...initialBase.monthly_volumes],
+          unit_price: base.unit_price,
+        };
+      }
+
+      if (matchingRows.length > 1 && initialBase?.has_bku_realization) {
+        const remainderRow = initialBase.has_bku_remainder
+          ? matchingRows.find(
+              (row) =>
+                normalizeDraftRkasNumber(row.unit_price) ===
+                normalizeDraftRkasNumber(base.unit_price),
+            ) || matchingRows[0]
+          : null;
+        if (!remainderRow) {
+          return {
+            ...base,
+            monthly_volumes: [...initialBase.monthly_volumes],
+            unit_price: base.unit_price,
           };
+        }
+        return {
+          ...base,
+          monthly_volumes: base.monthly_volumes.map(
+            (_, index) =>
+              (Number(initialBase.bku_realization_monthly_volumes[index]) ||
+                0) +
+              (Number(remainderRow.monthly_volumes?.[index]) || 0),
+          ),
+          unit_price:
+            remainderRow.unit_price === null ||
+            remainderRow.unit_price === ""
+              ? base.unit_price
+              : Number(remainderRow.unit_price),
+        };
+      }
+
+      return {
+        ...base,
+        monthly_volumes: savedVolumes,
+        unit_price:
+          savedRow.unit_price === null || savedRow.unit_price === ""
+            ? base.unit_price
+            : Number(savedRow.unit_price),
+      };
+    });
+    draftRkasBaseItems = applyBkuRealizationsToRkasItems(
+      plannedBaseItems,
+      draftRkasBkuItems,
+      {
+        fiscalYear: context.fiscal_year,
+        sourceFundId: context.source_fund_id,
+        budgetId: context.budget_id,
+      },
+    );
+    if (savedDraftRows.length || preserveUnsavedDraft) {
+      const reconciledRemoved =
+        !refreshBku && draftResult.source_synced_after_draft
+          ? reconcileDeletedDraftRkasItemsAfterSync(
+              savedDraftRows,
+              findDraftRkasBaseItem,
+            )
+          : {
+              items: savedDraftRows,
+              removedCount: 0,
+            };
       const reconciled = reconcileDraftRkasBkuRows(
         reconciledRemoved.items,
       );
@@ -2234,7 +2465,7 @@ async function loadDraftRkas() {
       );
       draftRkasItems = merged.items;
       draftRkasDirty =
-        reconciledRemoved.reactivatedCount > 0 ||
+        preserveUnsavedDraft ||
         reconciledRemoved.removedCount > 0 ||
         reconciled.changed ||
         merged.addedCount > 0;
@@ -2246,30 +2477,36 @@ async function loadDraftRkas() {
       const base = item._base_item || findDraftRkasBaseItem(item);
       if (base) {
         const reference = findDraftRkasReferenceForBaseItem(base);
-        item._base_item = base;
-        if (reference) {
-          item.master_barang_arkas_id = reference.id;
-          item.id_barang = reference.id_barang || "";
-          item.kode_rekening =
-            base.account_code || reference.kode_rekening || "";
-          item.nama_barang =
-            reference.nama_barang || reference.nama_barang_custom || "";
-          item.harga_terendah = reference.harga_terendah ?? null;
-          item.harga_tertinggi = reference.harga_tertinggi ?? null;
-        }
-        item.source_item_id = base.item_id;
-        const explanation = clearLegacyDraftRkasSourceExplanation(
-          item.explanation,
-          base.source_description,
-        );
-        if (explanation !== item.explanation) {
-          item.explanation = explanation;
+        if (!item.source_snapshot) {
+          item.source_snapshot = draftRkasSourceIdentity(
+            base,
+            reference?.nama_barang || base.source_description,
+            item.master_barang_arkas_id ?? reference?.id ?? null,
+          );
           draftRkasDirty = true;
+          item.id_barang =
+            item.id_barang || reference?.id_barang || base.id_barang || "";
+          item.kode_rekening =
+            item.kode_rekening ||
+            base.account_code ||
+            reference?.kode_rekening ||
+            "";
+          item.nama_barang =
+            item.nama_barang ||
+            reference?.nama_barang ||
+            base.source_description ||
+            "";
         }
+        item._base_item = base;
+        item.satuan = item.satuan || base.unit || reference?.satuan || "";
+        item.harga_terendah = reference?.harga_terendah ?? null;
+        item.harga_tertinggi = reference?.harga_tertinggi ?? null;
+        item.source_item_id = base.item_id;
       }
     }
     draftRkasLoadedContextKey = selectedValue;
     renderDraftRkas();
+    return true;
   } catch (error) {
     container.innerHTML = `<div style="padding:24px;text-align:center;color:#b91c1c;">${escapeSpjFormValue(error.message || "Draft RKAS gagal dimuat.")}</div>`;
     renderAsyncPanel(
@@ -2279,6 +2516,7 @@ async function loadDraftRkas() {
       error.message || "Periksa koneksi aplikasi, lalu coba lagi.",
     );
     showToast("Error!", error.message || "Gagal memuat Draft RKAS.");
+    return false;
   }
 }
 
@@ -2330,22 +2568,26 @@ function aggregateDraftRkasBaseItems(rows) {
 }
 
 function draftRkasEffectiveName(item) {
-  return String(item.nama_barang_custom || item.nama_barang || "").trim();
+  return draftRkasArkasName(item).trim();
 }
 
 function findDraftRkasReferenceForBaseItem(baseItem) {
-  if (!baseItem) return null;
-  const accountCode = normalizeDraftRkasCompareValue(baseItem.account_code);
-  const itemId = normalizeDraftRkasCompareValue(baseItem.id_barang);
-  return itemId
-    ? masterBarangArkas.find(
-        (reference) =>
-          normalizeDraftRkasCompareValue(reference.id_barang) === itemId &&
-          (!accountCode ||
-            normalizeDraftRkasCompareValue(reference.kode_rekening) ===
-              accountCode),
-      )
-    : null;
+  if (!baseItem || typeof baseItem !== "object") return null;
+  if (draftRkasBaseReferenceCache.has(baseItem)) {
+    return draftRkasBaseReferenceCache.get(baseItem);
+  }
+  const reference = findDraftRkasMasterReference(
+    baseItem,
+    draftRkasSortedBarangReferences(),
+    draftRkasContext,
+  );
+  draftRkasBaseReferenceCache.set(baseItem, reference);
+  return reference;
+}
+
+function invalidateDraftRkasReferenceCaches() {
+  draftRkasSortedBarangCache = null;
+  draftRkasBaseReferenceCache = new WeakMap();
 }
 
 function createDraftRkasItemsFromBaseItems(baseItems = draftRkasBaseItems) {
@@ -2354,11 +2596,18 @@ function createDraftRkasItemsFromBaseItems(baseItems = draftRkasBaseItems) {
     return {
       master_barang_arkas_id: reference?.id ?? null,
       source_item_id: base.item_id,
-      id_barang: reference?.id_barang || "",
+      id_barang: reference?.id_barang || base.id_barang || "",
       kode_rekening: base.account_code || reference?.kode_rekening || "",
       nama_barang:
-        reference?.nama_barang || reference?.nama_barang_custom || "",
+        reference?.nama_barang ||
+        base.source_description ||
+        "",
       nama_barang_custom: "",
+      source_snapshot: draftRkasSourceIdentity(
+        base,
+        reference?.nama_barang || base.source_description,
+        reference?.id ?? null,
+      ),
       satuan: base.unit || reference?.satuan || "",
       harga_terendah: reference?.harga_terendah ?? null,
       harga_tertinggi: reference?.harga_tertinggi ?? null,
@@ -2369,49 +2618,10 @@ function createDraftRkasItemsFromBaseItems(baseItems = draftRkasBaseItems) {
       unit_price: base.unit_price,
       has_bku_realization: Boolean(base.has_bku_realization),
       has_bku_remainder: Boolean(base.has_bku_remainder),
+      bku_realization_details: [...(base.bku_realization_details || [])],
       _base_item: base,
     };
   });
-}
-
-function draftRkasBkuIdentity(item) {
-  const itemId = normalizeDraftRkasCompareValue(item.id_barang);
-  const accountCode = normalizeDraftRkasCompareValue(
-    item.account_code || item.kode_rekening,
-  );
-  const activityCode = normalizeDraftRkasCompareValue(
-    item.activity_code || item.kode_kegiatan || draftRkasActivityCode(item),
-  );
-  const itemName = normalizeDraftRkasCompareValue(
-    item.nama_barang_custom ||
-      item.nama_barang ||
-      findDraftRkasReferenceForBaseItem(item)?.nama_barang,
-  );
-  return JSON.stringify(
-    itemId
-      ? ["id", itemId, accountCode, activityCode]
-      : ["name", itemName, accountCode, activityCode],
-  );
-}
-
-function draftRkasBkuGroupKey(item, groups) {
-  const exactKey = draftRkasBkuIdentity(item);
-  if (groups.has(exactKey)) return exactKey;
-
-  const itemId = normalizeDraftRkasCompareValue(item.id_barang);
-  const accountCode = normalizeDraftRkasCompareValue(
-    item.account_code || item.kode_rekening,
-  );
-  if (!itemId) return null;
-  const compatible = [...groups.entries()].filter(([, bases]) =>
-    bases.some(
-      (base) =>
-        normalizeDraftRkasCompareValue(base.id_barang) === itemId &&
-        (!accountCode ||
-          normalizeDraftRkasCompareValue(base.account_code) === accountCode),
-    ),
-  );
-  return compatible.length === 1 ? compatible[0][0] : null;
 }
 
 function draftRkasRowMatchesBku(item, base) {
@@ -2429,190 +2639,125 @@ function draftRkasRowMatchesBku(item, base) {
 }
 
 function reconcileDraftRkasBkuRows(savedRows) {
-  const groups = new Map();
-  for (const base of draftRkasBaseItems) {
-    if (!base.has_bku_realization && !base.has_bku_remainder) continue;
-    const key = draftRkasBkuIdentity(base);
-    const group = groups.get(key) || [];
-    group.push(base);
-    groups.set(key, group);
-  }
-  if (!groups.size) return { items: savedRows, changed: false };
-
-  const rowsByGroup = new Map();
-  const groupForRow = new Map();
-  for (const row of savedRows) {
-    const key = draftRkasBkuGroupKey(row, groups);
-    if (!key) continue;
-    groupForRow.set(row, key);
-    const rows = rowsByGroup.get(key) || [];
-    rows.push(row);
-    rowsByGroup.set(key, rows);
-  }
-
-  const templatesByGroup = new Map();
-  const remainingTemplatesByGroup = new Map();
+  const rowsByBase = new Map();
+  const baseByRow = new Map();
   let changed = false;
-  for (const [key, bases] of groups) {
-    const remainingTemplates = [...(rowsByGroup.get(key) || [])];
-    const templates = new Map();
-    for (const base of bases) {
-      const rowIndex = remainingTemplates.findIndex((row) =>
-        draftRkasRowMatchesBku(row, base),
-      );
-      if (rowIndex >= 0) {
-        templates.set(base, remainingTemplates.splice(rowIndex, 1)[0]);
+  for (const base of draftRkasBaseItems) {
+    const sourceId = String(base.item_id || "").trim();
+    const matchingRows = savedRows.filter((row) => {
+      if (sourceId && String(row.source_item_id || "").trim() === sourceId) {
+        return true;
       }
+      return findDraftRkasBaseItem(row) === base;
+    });
+    if (!matchingRows.length) continue;
+    for (const row of matchingRows) {
+      baseByRow.set(row, base);
     }
-    templatesByGroup.set(key, templates);
-    remainingTemplatesByGroup.set(key, remainingTemplates);
+    rowsByBase.set(base, matchingRows);
+  }
 
-    const realizedBases = bases.filter((base) => base.has_bku_realization);
-    const remainderBase = bases.find((base) => base.has_bku_remainder);
-    const unmatchedRemainder =
-      remainderBase &&
-      !templates.has(remainderBase) &&
-      remainingTemplates.length === 1;
+  const reconciledByBase = new Map();
+  for (const base of draftRkasBaseItems) {
+    const matchingRows = rowsByBase.get(base) || [];
+    if (!matchingRows.length) continue;
+    if (!base.has_bku_realization) {
+      reconciledByBase.set(
+        base,
+        matchingRows.map((row) => ({
+          ...row,
+          has_bku_realization: false,
+          has_bku_remainder: false,
+          bku_realization_details: [],
+          _base_item: base,
+        })),
+      );
+      continue;
+    }
+
+    const template =
+      matchingRows.find(
+        (row) =>
+          normalizeDraftRkasNumber(row.unit_price) ===
+          normalizeDraftRkasNumber(base.unit_price),
+      ) ||
+      matchingRows.find((row) => !row.is_removed) ||
+      matchingRows[0];
+    const templateMatchesBku = draftRkasRowMatchesBku(template, base);
+    const generated = createDraftRkasItemsFromBaseItems([base])[0];
+    const reconciled = {
+      ...generated,
+      ...template,
+      monthly_volumes: [...base.monthly_volumes],
+      unit_price: base.unit_price,
+      has_bku_realization: true,
+      has_bku_remainder: Boolean(base.has_bku_remainder),
+      is_removed: false,
+      _removed: false,
+      bku_realization_details: [...(base.bku_realization_details || [])],
+      _base_item: base,
+    };
     if (
-      realizedBases.some((base) => !templates.has(base)) ||
-      (remainingTemplates.length > 0 && !unmatchedRemainder)
+      matchingRows.length !== 1 ||
+      !template ||
+      !templateMatchesBku
     ) {
       changed = true;
     }
-    if (
-      remainderBase &&
-      !templates.has(remainderBase) &&
-      remainingTemplates.length === 0
-    ) {
-      changed = true;
-    }
+    reconciledByBase.set(base, [reconciled]);
   }
 
   const items = [];
-  const emitted = new Set();
+  const emittedBases = new Set();
   for (const row of savedRows) {
-    const key = groupForRow.get(row);
-    if (!key) {
+    const base = baseByRow.get(row);
+    if (!base) {
       items.push(row);
       continue;
     }
-    if (emitted.has(key)) continue;
-    emitted.add(key);
-    const templates = rowsByGroup.get(key) || [];
-    const matchedTemplates = templatesByGroup.get(key) || new Map();
-    const remainingTemplates = remainingTemplatesByGroup.get(key) || [];
-    const allRealizedRowsMatch = groups
-      .get(key)
-      .filter((base) => base.has_bku_realization)
-      .every((base) => matchedTemplates.has(base));
-    for (const base of groups.get(key)) {
-      let template = matchedTemplates.get(base);
-      let preserveRemainder = false;
-      if (!template && base.has_bku_remainder && remainingTemplates.length) {
-        template = remainingTemplates.shift();
-        preserveRemainder = allRealizedRowsMatch;
-      } else if (
-        !template &&
-        base.has_bku_realization &&
-        !groups.get(key).some((candidate) => candidate.has_bku_remainder) &&
-        remainingTemplates.length
-      ) {
-        template = remainingTemplates.shift();
+    if (base.has_bku_realization) {
+      if (!emittedBases.has(base)) {
+        items.push(...(reconciledByBase.get(base) || []));
+        emittedBases.add(base);
       }
-      const generated = createDraftRkasItemsFromBaseItems([base])[0];
-      items.push({
-        ...generated,
-        ...template,
-        monthly_volumes: preserveRemainder
-          ? [...template.monthly_volumes]
-          : [...base.monthly_volumes],
-        unit_price: preserveRemainder ? template.unit_price : base.unit_price,
-        _base_item: base,
-        _removed: false,
-      });
+      continue;
     }
-  }
-
-  for (const [key, bases] of groups) {
-    if (emitted.has(key)) continue;
-    items.push(...createDraftRkasItemsFromBaseItems(bases));
+    items.push({ ...row, _base_item: base });
   }
   return { items, changed };
 }
 
 function findDraftRkasBaseItem(item) {
   if (!item || !draftRkasBaseItems.length) return null;
-  const sourceBase = findDraftRkasBaseItemBySourceId(
-    item,
-    draftRkasBaseItems,
-  );
-  if (sourceBase) return sourceBase;
-  if (item._base_item && draftRkasBaseItems.includes(item._base_item)) {
+  const sourceItemId = String(item.source_item_id || "").trim();
+  if (sourceItemId) {
+    const sourceMatches = draftRkasBaseItems.filter(
+      (base) => String(base.item_id || "").trim() === sourceItemId,
+    );
+    if (sourceMatches.length === 1) return sourceMatches[0];
+  }
+  const getBaseIdentity = (base) => {
+    const reference = findDraftRkasReferenceForBaseItem(base);
+    return draftRkasSourceIdentity(
+      base,
+      reference?.nama_barang || base.source_description,
+    );
+  };
+  const draftIdentity = draftRkasIdentityForMatching(item);
+  if (
+    item._base_item &&
+    draftRkasBaseItems.includes(item._base_item) &&
+    draftRkasSyncIdentityMatches(
+      draftIdentity,
+      getBaseIdentity(item._base_item),
+    )
+  ) {
     return item._base_item;
   }
-  const activityCode = normalizeDraftRkasCompareValue(
-    item.activity_code || draftRkasActivityCode(item),
+  const matches = draftRkasBaseItems.filter((base) =>
+    draftRkasSyncIdentityMatches(draftIdentity, getBaseIdentity(base)),
   );
-  const activityName = normalizeDraftRkasCompareValue(item.activity_name);
-  const accountCode = normalizeDraftRkasCompareValue(item.kode_rekening);
-  const itemName = normalizeDraftRkasCompareValue(draftRkasEffectiveName(item));
-  const itemId = normalizeDraftRkasCompareValue(item.id_barang);
-
-  if (itemId) {
-    const idMatches = draftRkasBaseItems.filter((base) => {
-      const baseAccountCode = normalizeDraftRkasCompareValue(base.account_code);
-      return (
-        normalizeDraftRkasCompareValue(base.id_barang) === itemId &&
-        (!accountCode || !baseAccountCode || accountCode === baseAccountCode)
-      );
-    });
-    if (idMatches.length === 1) return idMatches[0];
-    const priceMatches = idMatches.filter(
-      (base) =>
-        normalizeDraftRkasNumber(item.unit_price) ===
-          normalizeDraftRkasNumber(base.unit_price),
-    );
-    if (priceMatches.length === 1) return priceMatches[0];
-    if (idMatches.length > 1 && activityCode) {
-      const activityMatches = idMatches.filter(
-        (base) =>
-          normalizeDraftRkasCompareValue(base.activity_code) === activityCode,
-      );
-      if (activityMatches.length === 1) return activityMatches[0];
-    }
-  }
-
-  let best = null;
-  let bestScore = 0;
-  let bestScoreCount = 0;
-  for (const base of draftRkasBaseItems) {
-    const baseActivityCode = normalizeDraftRkasCompareValue(base.activity_code);
-    const baseActivityName = normalizeDraftRkasCompareValue(base.activity_name);
-    const baseAccountCode = normalizeDraftRkasCompareValue(base.account_code);
-    const baseReference = findDraftRkasReferenceForBaseItem(base);
-    const baseName = normalizeDraftRkasCompareValue(
-      baseReference?.nama_barang || baseReference?.nama_barang_custom,
-    );
-    let score = 0;
-    if (activityCode && activityCode === baseActivityCode) score += 8;
-    if (activityName && activityName === baseActivityName) score += 8;
-    if (accountCode && accountCode === baseAccountCode) score += 10;
-    if (itemName && itemName === baseName) score += 12;
-    if (
-      itemName &&
-      (baseName.includes(itemName) || itemName.includes(baseName))
-    ) {
-      score += 4;
-    }
-    if (score > bestScore) {
-      best = base;
-      bestScore = score;
-      bestScoreCount = 1;
-    } else if (score === bestScore && score > 0) {
-      bestScoreCount += 1;
-    }
-  }
-  return bestScore >= 22 && bestScoreCount === 1 ? best : null;
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function getDraftRkasChangeStatus(item) {
@@ -2640,27 +2785,32 @@ function getDraftRkasChangeStatus(item) {
   }
 
   const status = { type: "matched", base };
+  const sourceSnapshot =
+    item.source_snapshot || draftRkasSourceIdentity(base);
   status.activity =
-    normalizeDraftRkasCompareValue(item.activity_code) !==
-      normalizeDraftRkasCompareValue(base.activity_code) ||
     normalizeDraftRkasCompareValue(item.activity_name) !==
-      normalizeDraftRkasCompareValue(base.activity_name);
+      normalizeDraftRkasCompareValue(sourceSnapshot.activity_name);
   status.account =
     normalizeDraftRkasCompareValue(item.kode_rekening) !==
-    normalizeDraftRkasCompareValue(base.account_code);
-  const baseReference = findDraftRkasReferenceForBaseItem(base);
+    normalizeDraftRkasCompareValue(sourceSnapshot.account_code);
   const baseItemName = normalizeDraftRkasCompareValue(
-    baseReference?.nama_barang || baseReference?.nama_barang_custom,
+    sourceSnapshot.display_item_name || sourceSnapshot.item_name,
   );
-  status.item =
-    Boolean(baseItemName) &&
-    normalizeDraftRkasCompareValue(draftRkasEffectiveName(item)) !==
-      baseItemName;
+  const draftItemName = normalizeDraftRkasCompareValue(item.nama_barang);
+  const sameItemId =
+    normalizeDraftRkasCompareValue(item.id_barang) !== "" &&
+    normalizeDraftRkasCompareValue(item.id_barang) ===
+      normalizeDraftRkasCompareValue(sourceSnapshot.id_barang);
+  const sameItemName =
+    Boolean(draftItemName && baseItemName) && draftItemName === baseItemName;
+  status.item = !sameItemId && !sameItemName;
   status.unit =
     normalizeDraftRkasCompareValue(item.satuan) !==
-    normalizeDraftRkasCompareValue(base.unit);
-  status.price =
-    hasDraftRkasPriceChange(item.unit_price, base.unit_price);
+    normalizeDraftRkasCompareValue(sourceSnapshot.unit);
+  status.price = hasDraftRkasPriceChange(
+    item.unit_price,
+    base.unit_price,
+  );
   status.months = base.monthly_volumes.map((baseVolume, monthIndex) => {
     const draftVolume = Number(item.monthly_volumes?.[monthIndex]) || 0;
     if (baseVolume > 0 && draftVolume === 0) return "removed";
@@ -2675,28 +2825,11 @@ function getDraftRkasChangeStatus(item) {
 }
 
 function draftRkasLineAmount(item) {
-  const unitPrice = Number(item.unit_price) || 0;
-  const totalVolume = (item.monthly_volumes || []).reduce(
-    (total, volume) => total + (Number(volume) || 0),
-    0,
-  );
-  return totalVolume * unitPrice;
+  return calculateRkasDraftLineAmount(item);
 }
 
-function draftRkasStageAmount(startMonth, endMonth) {
-  return draftRkasItems.reduce((total, item) => {
-    const stageVolume = (item.monthly_volumes || [])
-      .slice(startMonth, endMonth)
-      .reduce((sum, volume) => sum + (Number(volume) || 0), 0);
-    return total + stageVolume * (Number(item.unit_price) || 0);
-  }, 0);
-}
-
-function draftRkasAnnualSavings() {
-  return calculateRkasAnnualSavings(
-    draftRkasHistoryBaseItems,
-    draftRkasBkuItems,
-  );
+function draftRkasLineMonthAmount(item, monthIndex) {
+  return calculateRkasDraftMonthAmount(item, monthIndex);
 }
 
 const DEFAULT_DRAFT_RKAS_BOSP_COMPONENTS = [
@@ -3048,7 +3181,7 @@ async function showDraftRkasBospRecap() {
   let unclassifiedTotal = 0;
   let unclassifiedCount = 0;
 
-  for (const item of draftRkasItems) {
+  for (const item of activeDraftRkasItems()) {
     const componentCode = draftRkasBospComponentCode(item);
     const amount = draftRkasLineAmount(item);
     const activityKey = draftRkasBospActivityKey(draftRkasActivityCode(item));
@@ -3086,7 +3219,7 @@ async function showDraftRkasBospRecap() {
     budget,
     editing,
   );
-  const unclassifiedRows = draftRkasItems.filter(
+  const unclassifiedRows = activeDraftRkasItems().filter(
     (item) => !totalsByComponent.has(draftRkasBospComponentCode(item)),
   );
   unclassifiedCount = unclassifiedRows.length;
@@ -3249,7 +3382,7 @@ function insertDraftRkasBospComponentRow(index) {
     .padStart(2, "0");
   let amount = 0;
   let count = 0;
-  for (const item of draftRkasItems) {
+  for (const item of activeDraftRkasItems()) {
     if (draftRkasBospComponentCode(item) !== code) continue;
     amount += draftRkasLineAmount(item);
     count += 1;
@@ -3283,7 +3416,7 @@ function insertDraftRkasBospComponentRow(index) {
         .padStart(2, "0"),
     ),
   );
-  const unclassifiedItems = draftRkasItems.filter(
+  const unclassifiedItems = activeDraftRkasItems().filter(
     (item) => !configuredCodes.has(draftRkasBospComponentCode(item)),
   );
   const unclassifiedAmount = unclassifiedItems.reduce(
@@ -3437,53 +3570,35 @@ async function saveDraftRkasBospRules() {
   }
 }
 
-function updateDraftRkasTotals() {
-  const total = draftRkasItems.reduce(
-    (sum, item) => sum + draftRkasLineAmount(item),
-    0,
-  );
+function updateDraftRkasTotals(itemIndex = null) {
+  let total = 0;
+  let stageOneTotal = 0;
+  let stageTwoTotal = 0;
+  for (const item of activeDraftRkasItems()) {
+    for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
+      const monthAmount = draftRkasLineMonthAmount(item, monthIndex);
+      if (monthIndex < 6) {
+        stageOneTotal += monthAmount;
+      } else {
+        stageTwoTotal += monthAmount;
+      }
+    }
+    total += draftRkasLineAmount(item);
+  }
   const paguElement = document.getElementById("draft-rkas-pagu");
   const totalElement = document.getElementById("draft-rkas-total");
   const paguSavingsElement = document.getElementById("draft-rkas-pagu-savings");
-  const bkuSavingsElement = document.getElementById(
-    "draft-rkas-pagu-bku-savings",
-  );
-  const adjustedPaguElement = document.getElementById(
-    "draft-rkas-adjusted-pagu",
-  );
-  const bkuMatchCountElement = document.getElementById(
-    "draft-rkas-pagu-bku-matches",
-  );
-  const historyCountElement = document.getElementById(
-    "draft-rkas-pagu-history",
-  );
   const bkuWarningElement = document.getElementById(
     "draft-rkas-pagu-bku-warning",
   );
   const stageOneElement = document.getElementById("draft-rkas-stage-one");
   const stageTwoElement = document.getElementById("draft-rkas-stage-two");
   const remainingElement = document.getElementById("draft-rkas-remaining");
-  const { savings, matchedTransactionCount, fullVolumeMatchCount } =
-    draftRkasAnnualSavings();
   const balance = calculateRkasPaguBalance(draftRkasBudget, total);
   const adjustedPagu = balance.adjustedPagu;
-  const stageOneTotal = draftRkasStageAmount(0, 6);
-  const stageTwoTotal = draftRkasStageAmount(6, 12);
   if (paguElement) paguElement.textContent = formatRupiah(draftRkasBudget);
   if (paguSavingsElement) {
     paguSavingsElement.textContent = `Selisih Pagu: +${formatRupiah(balance.paguDifference)}`;
-  }
-  if (bkuSavingsElement) {
-    bkuSavingsElement.textContent = `Penghematan BKU: +${formatRupiah(savings)}`;
-  }
-  if (adjustedPaguElement) {
-    adjustedPaguElement.textContent = `Pagu setelah selisih: ${formatRupiah(adjustedPagu)}`;
-  }
-  if (bkuMatchCountElement) {
-    bkuMatchCountElement.textContent = `Transaksi BKU cocok: ${matchedTransactionCount}; volume penuh: ${fullVolumeMatchCount} item`;
-  }
-  if (historyCountElement) {
-    historyCountElement.textContent = `RKAS pembanding: ${draftRkasHistoryContextCount} versi`;
   }
   if (bkuWarningElement) {
     bkuWarningElement.textContent = draftRkasBkuHistoryWarning;
@@ -3546,12 +3661,16 @@ function updateDraftRkasTotals() {
   if (remainingElement) {
     remainingElement.textContent = formatRupiah(balance.remaining);
   }
-  draftRkasItems.forEach((item, index) => {
-    const amountElement = document.getElementById(`draft-rkas-amount-${index}`);
+  if (Number.isInteger(itemIndex) && draftRkasItems[itemIndex]) {
+    const amountElement = document.getElementById(
+      `draft-rkas-amount-${itemIndex}`,
+    );
     if (amountElement) {
-      amountElement.textContent = formatRupiah(draftRkasLineAmount(item));
+      amountElement.textContent = formatRupiah(
+        draftRkasLineAmount(draftRkasItems[itemIndex]),
+      );
     }
-  });
+  }
   const footerTotal = document.getElementById("draft-rkas-footer-total");
   if (footerTotal) footerTotal.textContent = formatRupiah(total);
 }
@@ -3655,13 +3774,56 @@ function handleDraftRkasCellNavigation(event) {
 
 document.addEventListener("keydown", handleDraftRkasCellNavigation);
 
-function updateDraftRkasVolume(itemIndex, monthIndex, value) {
+function isDraftRkasFullyRealized(item) {
+  if (!item?.has_bku_realization) return false;
+  const hasRemainder = (item.monthly_volumes || []).some(
+    (volume, monthIndex) =>
+      Number(volume || 0) > draftRkasRealizedVolume(item, monthIndex),
+  );
+  return !hasRemainder;
+}
+
+function draftRkasRealizedVolume(item, monthIndex) {
+  return (
+    Number(item?._base_item?.bku_realization_monthly_volumes?.[monthIndex]) ||
+    0
+  );
+}
+
+function updateDraftRkasVolume(itemIndex, monthIndex, value, input) {
   const item = draftRkasItems[itemIndex];
-  if (!item) return;
-  item.monthly_volumes[monthIndex] = value === "" ? "" : Number(value);
+  if (!item || isDraftRkasFullyRealized(item)) return;
+  const nextVolume = value === "" ? 0 : Number(value);
+  if (nextVolume < draftRkasRealizedVolume(item, monthIndex)) {
+    if (input) input.value = item.monthly_volumes[monthIndex] || "";
+    showToast(
+      "Warning!",
+      "Volume Draft tidak boleh lebih kecil dari volume realisasi BKU pada bulan tersebut.",
+    );
+    return;
+  }
+  item.monthly_volumes[monthIndex] = value === "" ? "" : nextVolume;
+  item.has_bku_remainder = (item.monthly_volumes || []).some(
+    (monthVolume, index) =>
+      Number(monthVolume || 0) > draftRkasRealizedVolume(item, index),
+  );
   draftRkasDirty = true;
-  updateDraftRkasTotals();
-  refreshDraftRkasChangeHighlight();
+  updateDraftRkasTotals(itemIndex);
+  refreshDraftRkasChangeHighlight(itemIndex);
+  if (isDraftRkasFullyRealized(item)) {
+    const row = document.querySelector(
+      `[data-draft-rkas-row="${itemIndex}"]`,
+    );
+    row
+      ?.querySelectorAll(
+        ".draft-rkas-explanation, .draft-rkas-custom-name, .draft-rkas-volume, .draft-rkas-price",
+      )
+      .forEach((control) => {
+        control.readOnly = true;
+        control.setAttribute("aria-readonly", "true");
+      });
+    row?.querySelector(".draft-rkas-bku-remainder")?.remove();
+  }
 }
 
 function formatDraftRkasUnitPrice(value) {
@@ -3675,7 +3837,7 @@ function formatDraftRkasUnitPrice(value) {
 
 function updateDraftRkasUnitPrice(itemIndex, input) {
   const item = draftRkasItems[itemIndex];
-  if (!item) return;
+  if (!item || isDraftRkasFullyRealized(item)) return;
   const inputElement =
     input && typeof input === "object" && "value" in input ? input : null;
   const rawValue = inputElement ? inputElement.value : String(input ?? "");
@@ -3698,8 +3860,8 @@ function updateDraftRkasUnitPrice(itemIndex, input) {
   }
   draftRkasDirty = true;
   updateDraftRkasPriceValidation(itemIndex);
-  updateDraftRkasTotals();
-  refreshDraftRkasChangeHighlight();
+  updateDraftRkasTotals(itemIndex);
+  refreshDraftRkasChangeHighlight(itemIndex);
 }
 
 function draftRkasPriceError(item) {
@@ -3757,18 +3919,26 @@ function updateDraftRkasPriceValidation(itemIndex) {
 
 function updateDraftRkasText(itemIndex, field, value) {
   const item = draftRkasItems[itemIndex];
-  if (!item || !["activity_name", "explanation"].includes(field)) return;
+  if (!item || !["activity_name", "explanation"].includes(field)) {
+    return;
+  }
+  if (
+    (field === "activity_name" && item.has_bku_realization) ||
+    (field === "explanation" && isDraftRkasFullyRealized(item))
+  ) {
+    return;
+  }
   item[field] = value;
   draftRkasDirty = true;
-  refreshDraftRkasChangeHighlight();
+  refreshDraftRkasChangeHighlight(itemIndex);
 }
 
 function updateDraftRkasCustomName(itemIndex, value) {
   const item = draftRkasItems[itemIndex];
-  if (!item) return;
+  if (!item || item.has_bku_realization) return;
   item.nama_barang_custom = value;
   draftRkasDirty = true;
-  refreshDraftRkasChangeHighlight();
+  refreshDraftRkasChangeHighlight(itemIndex);
 }
 
 function ensureDraftRkasActivityPicker() {
@@ -3967,7 +4137,7 @@ function selectDraftRkasActivityFromElement(option) {
 
 function selectDraftRkasActivity(itemIndex, activityName, activityCode) {
   const item = draftRkasItems[itemIndex];
-  if (!item) return;
+  if (!item || item.has_bku_realization) return;
   const trigger = draftRkasActivityPickerTrigger;
   item.activity_name = activityName;
   item.activity_code = activityCode;
@@ -3998,17 +4168,7 @@ function closeDraftRkasActivityPicker() {
 }
 
 function draftRkasBarangScopePriority(reference) {
-  if (!draftRkasContext) return [0, 0, 0];
-  const sameYear =
-    Number(reference.fiscal_year) === Number(draftRkasContext.fiscal_year);
-  const sameFund =
-    String(reference.source_fund_id || "") ===
-    String(draftRkasContext.source_fund_id || "");
-  const priority = sameYear && sameFund ? 0 : sameYear ? 1 : sameFund ? 2 : 3;
-  const yearDistance = Math.abs(
-    Number(reference.fiscal_year) - Number(draftRkasContext.fiscal_year),
-  );
-  return [priority, yearDistance, sameFund ? 0 : 1];
+  return getDraftRkasBarangScopePriority(reference, draftRkasContext);
 }
 
 function ensureDraftRkasBarangPicker() {
@@ -4064,7 +4224,7 @@ function renderDraftRkasBarangPickerOptions(searchText = "") {
     reference.id_barang,
     reference.satuan,
   ];
-  const matches = masterBarangArkas
+  const matches = draftRkasSortedBarangReferences()
     .filter((reference) =>
       matchesDraftRkasSearch(query, getSearchValues(reference)),
     )
@@ -4138,7 +4298,9 @@ function openDraftRkasBarangPicker(itemIndex, trigger) {
       oninput="filterDraftRkasBarangPicker(this.value)">
     <div class="draft-rkas-barang-results" role="listbox"></div>`;
   menu.hidden = false;
-  renderDraftRkasBarangPickerOptions("");
+  renderDraftRkasBarangPickerOptions(
+    menu.querySelector("#draft-rkas-barang-search")?.value || "",
+  );
 
   const rect = trigger.getBoundingClientRect();
   const width = Math.min(560, window.innerWidth - 24);
@@ -4165,10 +4327,10 @@ function openDraftRkasBarangPicker(itemIndex, trigger) {
 function selectDraftRkasBarangFromElement(option) {
   const itemIndex = draftRkasBarangPickerIndex;
   const item = draftRkasItems[itemIndex];
-  const reference = masterBarangArkas.find(
+  const reference = draftRkasSortedBarangReferences().find(
     (candidate) => Number(candidate.id) === Number(option.dataset.referenceId),
   );
-  if (!item || !reference) return;
+  if (!item || item.has_bku_realization || !reference) return;
   if (Number(item.master_barang_arkas_id) === Number(reference.id)) {
     closeDraftRkasBarangPicker();
     return;
@@ -4198,6 +4360,14 @@ function selectDraftRkasBarangFromElement(option) {
   if (sourceBase) {
     item._base_item = sourceBase;
     item.source_item_id = sourceBase.item_id;
+    item.source_snapshot =
+      item.source_snapshot ||
+      draftRkasSourceIdentity(
+        sourceBase,
+        reference.nama_barang ||
+          sourceBase.source_description,
+        reference.id,
+      );
   }
   delete item.is_new;
   draftRkasDirty = true;
@@ -4207,7 +4377,7 @@ function selectDraftRkasBarangFromElement(option) {
   row.cells[2].innerHTML = draftRkasAccountCell(item);
   row.cells[3].innerHTML = draftRkasItemCell(item, itemIndex);
   row.cells[16].textContent = item.satuan;
-  const itemName = String(item.nama_barang || "");
+  const itemName = draftRkasArkasName(item);
   const explanation = row.querySelector(".draft-rkas-explanation");
   if (explanation) {
     explanation.value = item.explanation || "";
@@ -4229,8 +4399,8 @@ function selectDraftRkasBarangFromElement(option) {
   if (priceHint) priceHint.textContent = draftRkasPriceHint(item);
   updateDraftRkasPriceValidation(itemIndex);
   applyDraftRkasSearch();
-  updateDraftRkasTotals();
-  refreshDraftRkasChangeHighlight();
+  updateDraftRkasTotals(itemIndex);
+  refreshDraftRkasChangeHighlight(itemIndex);
 }
 
 function closeDraftRkasBarangPicker() {
@@ -4251,6 +4421,13 @@ function isDraftRkasRemovedItem(item) {
   );
 }
 
+function activeDraftRkasItems() {
+  return filterActiveDraftRkasItems(
+    draftRkasItems,
+    isDraftRkasRemovedItem,
+  );
+}
+
 function isDraftRkasDuplicate(candidate, excludedIndex = -1) {
   return hasDraftRkasDuplicate(
     draftRkasItems.filter((_, index) => index !== excludedIndex),
@@ -4261,7 +4438,7 @@ function isDraftRkasDuplicate(candidate, excludedIndex = -1) {
 
 function duplicateDraftRkasItem(itemIndex) {
   const source = draftRkasItems[itemIndex];
-  if (!source) return;
+  if (!source || source.has_bku_realization) return;
   if (!draftRkasContext) {
     showToast("Warning!", "Pilih konteks RKAS sebelum menduplikasi baris.");
     return;
@@ -4300,7 +4477,12 @@ function duplicateDraftRkasItem(itemIndex) {
 }
 
 function removeDraftRkasItem(itemIndex) {
-  if (!draftRkasItems[itemIndex]) return;
+  if (
+    !draftRkasItems[itemIndex] ||
+    draftRkasItems[itemIndex].has_bku_realization
+  ) {
+    return;
+  }
   closeDraftRkasActivityPicker();
   closeDraftRkasBarangPicker();
   closeDraftRkasSuggestionPopover();
@@ -4318,8 +4500,7 @@ function removeDraftRkasItem(itemIndex) {
     item.activity_code = base.activity_code;
     item.activity_name = base.activity_name;
     item.kode_rekening = base.account_code;
-    item.nama_barang =
-      reference?.nama_barang || reference?.nama_barang_custom || item.nama_barang;
+    item.nama_barang = reference?.nama_barang || item.nama_barang;
     item.nama_barang_custom = "";
     item.satuan = base.unit;
     item.unit_price = base.unit_price;
@@ -4365,19 +4546,7 @@ function applyDraftRkasSearch() {
   rows.forEach((row) => {
     const itemIndex = Number(row.dataset.draftRkasRow);
     const item = draftRkasItems[itemIndex];
-    const searchableText = item
-      ? [
-          item.activity_name,
-          item.explanation,
-          item.kode_rekening,
-          item.nama_barang,
-          item.nama_barang_custom,
-          item.id_barang,
-          item.satuan,
-        ]
-          .join(" ")
-          .toLocaleLowerCase()
-      : "";
+    const searchableText = item ? draftRkasSearchText(item) : "";
     const matches =
       !draftRkasSearchQuery || searchableText.includes(draftRkasSearchQuery);
     const matchesFilters = !hasActiveFilters || matchingFilterRows.has(itemIndex);
@@ -4627,7 +4796,7 @@ window.addEventListener("resize", closeDraftRkasSuggestionPopover);
 
 function updateDraftRkasActivityInput(itemIndex, input, activityCode = "") {
   const item = draftRkasItems[itemIndex];
-  if (!item || !input) return;
+  if (!item || item.has_bku_realization || !input) return;
   const value = String(input.value || "").trim();
   const matchingActivities = draftRkasActivities.filter(
     (activity) => activity.nama_kegiatan === value,
@@ -4665,7 +4834,7 @@ function updateDraftRkasActivityInput(itemIndex, input, activityCode = "") {
   item.activity_code = activity?.kode_kegiatan || "";
   input.value = item.activity_name;
   draftRkasDirty = true;
-  refreshDraftRkasChangeHighlight();
+  refreshDraftRkasChangeHighlight(itemIndex);
   const row = document.querySelector(`[data-draft-rkas-row="${itemIndex}"]`);
   const copyButton = row?.querySelector(
     ".draft-rkas-activity-cell .draft-rkas-copy",
@@ -4678,19 +4847,13 @@ function updateDraftRkasActivityInput(itemIndex, input, activityCode = "") {
 
 function draftRkasSortedBarangReferences() {
   if (!draftRkasSortedBarangCache) {
-    draftRkasSortedBarangCache = [...masterBarangArkas].sort((left, right) => {
-      const leftPriority = draftRkasBarangScopePriority(left);
-      const rightPriority = draftRkasBarangScopePriority(right);
-      for (let index = 0; index < leftPriority.length; index += 1) {
-        if (leftPriority[index] !== rightPriority[index]) {
-          return leftPriority[index] - rightPriority[index];
-        }
-      }
-      return String(left.nama_barang || "").localeCompare(
-        String(right.nama_barang || ""),
-        "id",
-      );
-    });
+    draftRkasSortedBarangCache = sortDraftRkasBarangReferences(
+      filterDraftRkasReferencesForContext(
+        masterBarangArkas,
+        draftRkasContext,
+      ),
+      draftRkasContext,
+    );
   }
   return draftRkasSortedBarangCache;
 }
@@ -4701,11 +4864,13 @@ function populateDraftRkasBarangOptions(input) {
 
 function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   const item = draftRkasItems[itemIndex];
-  if (!item || !input) return;
+  if (!item || item.has_bku_realization || !input) return;
   const itemName = String(input.value || "").trim();
   const references = draftRkasSortedBarangReferences();
+  const normalizedName = normalizeDraftRkasCompareValue(itemName);
   const matchingReferences = references.filter(
-    (candidate) => candidate.nama_barang === itemName,
+    (candidate) =>
+      normalizeDraftRkasCompareValue(candidate.nama_barang) === normalizedName,
   );
   const reference = referenceId
     ? references.find(
@@ -4716,14 +4881,31 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
           Number(candidate.id) === Number(item.master_barang_arkas_id),
       ) || matchingReferences[0];
   if (!reference) {
-    if (itemName) {
-      showToast("Warning!", "Pilih nama barang/jasa dari daftar referensi.");
+    const arkasName = draftRkasArkasName(item);
+    if (
+      !itemName ||
+      normalizeDraftRkasCompareValue(itemName) ===
+        normalizeDraftRkasCompareValue(arkasName)
+    ) {
+      input.value = arkasName;
+      return;
     }
-    input.value = item.nama_barang || "";
+    item.nama_barang_custom = itemName;
+    draftRkasDirty = true;
+    input.value = arkasName;
+    const customNameInput = document.querySelector(
+      `[data-draft-rkas-row="${itemIndex}"] .draft-rkas-custom-name`,
+    );
+    if (customNameInput) customNameInput.value = itemName;
+    showToast(
+      "Info!",
+      "Nama tidak ada di referensi; perubahan disimpan sebagai nama kustom.",
+    );
+    refreshDraftRkasChangeHighlight(itemIndex);
     return;
   }
   if (Number(item.master_barang_arkas_id) === Number(reference.id)) {
-    input.value = item.nama_barang || "";
+    input.value = draftRkasArkasName(item);
     return;
   }
   const candidate = {
@@ -4747,7 +4929,7 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
     const itemInput = document.querySelector(
       `[data-draft-rkas-row="${itemIndex}"] .draft-rkas-barang-input`,
     );
-    if (itemInput) itemInput.value = item.nama_barang || "";
+    if (itemInput) itemInput.value = draftRkasArkasName(item);
     return;
   }
 
@@ -4756,6 +4938,14 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   if (sourceBase) {
     item._base_item = sourceBase;
     item.source_item_id = sourceBase.item_id;
+    item.source_snapshot =
+      item.source_snapshot ||
+      draftRkasSourceIdentity(
+        sourceBase,
+        reference.nama_barang ||
+          sourceBase.source_description,
+        reference.id,
+      );
   }
   delete item.is_new;
   draftRkasDirty = true;
@@ -4766,7 +4956,7 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   row.cells[16].innerHTML = draftRkasUnitCell(item, itemIndex);
   const itemInput = row.querySelector(".draft-rkas-barang-input");
   if (itemInput) {
-    itemInput.value = item.nama_barang || "";
+    itemInput.value = draftRkasArkasName(item);
     itemInput.focus();
     closeDraftRkasSuggestionPopover();
   }
@@ -4793,8 +4983,8 @@ function selectDraftRkasBarangFromInput(itemIndex, input, referenceId = "") {
   if (priceHint) priceHint.textContent = draftRkasPriceHint(item);
   updateDraftRkasPriceValidation(itemIndex);
   applyDraftRkasSearch();
-  updateDraftRkasTotals();
-  refreshDraftRkasChangeHighlight();
+  updateDraftRkasTotals(itemIndex);
+  refreshDraftRkasChangeHighlight(itemIndex);
 }
 
 function draftRkasUnitValues(item) {
@@ -4815,12 +5005,15 @@ function populateDraftRkasUnitOptions(input) {
 }
 
 function draftRkasUnitCell(item, itemIndex) {
+  if (item.has_bku_realization) {
+    return `<span class="draft-rkas-readonly-value">${escapeSpjFormValue(item.satuan || "")}</span>`;
+  }
   return `<div class="draft-rkas-unit-cell">
     <input class="draft-rkas-dropdown draft-rkas-suggestion-input draft-rkas-unit-input"
       data-item-index="${itemIndex}" autocomplete="off"
       aria-controls="draft-rkas-suggestion-popover" aria-expanded="false"
       aria-autocomplete="list"
-      aria-label="Pilih satuan ${escapeSpjFormValue(item.nama_barang || "")}"
+      aria-label="Pilih satuan ${escapeSpjFormValue(draftRkasArkasName(item))}"
       placeholder="Pilih atau ketik satuan"
       value="${escapeSpjFormValue(item.satuan || "")}"
       ${item.master_barang_arkas_id == null ? "disabled" : ""}
@@ -4835,7 +5028,7 @@ function draftRkasUnitCell(item, itemIndex) {
 
 function updateDraftRkasUnit(itemIndex, input) {
   const item = draftRkasItems[itemIndex];
-  if (!item || !input) return;
+  if (!item || item.has_bku_realization || !input) return;
   const unit = String(input.value || "").trim();
   if (!unit || !draftRkasUnitValues(item).includes(unit)) {
     if (unit) {
@@ -4859,15 +5052,16 @@ function updateDraftRkasUnit(itemIndex, input) {
   item.satuan = unit;
   input.value = unit;
   draftRkasDirty = true;
-  refreshDraftRkasChangeHighlight();
+  refreshDraftRkasChangeHighlight(itemIndex);
 }
 
 function draftRkasItemCell(item, itemIndex) {
-  const itemName = String(item.nama_barang || "");
+  const itemName = draftRkasArkasName(item);
   const customName = String(item.nama_barang_custom || "");
   const itemId = String(item.id_barang || "");
   const isBkuRealized = Boolean(item.has_bku_realization);
-  const itemRange = itemName
+  const isFullyRealized = isDraftRkasFullyRealized(item);
+  const itemRange = itemName && item.master_barang_arkas_id != null
     ? `<small class="draft-rkas-item-range">Terendah: ${item.harga_terendah == null ? "-" : formatRupiah(item.harga_terendah)}<br>Tertinggi: ${item.harga_tertinggi == null ? "-" : formatRupiah(item.harga_tertinggi)}</small>`
     : "";
   return `<div class="draft-rkas-item-cell">
@@ -4902,16 +5096,23 @@ function draftRkasItemCell(item, itemIndex) {
       oninput="updateDraftRkasCustomName(${itemIndex},this.value)">`
     }
     ${itemRange}
-    ${isBkuRealized ? '<small class="draft-rkas-bku-status">Terealisasi</small>' : ""}
+    ${isBkuRealized ? `<small class="draft-rkas-bku-status">Terealisasi${item.bku_realization_details?.length ? ` (${item.bku_realization_details.length} transaksi)` : ""}</small>` : ""}
     ${item.has_bku_remainder ? '<small class="draft-rkas-bku-remainder">Sisa</small>' : ""}
+    ${item._base_item?.bku_over_volume_months?.length ? `<small class="draft-rkas-bku-over-volume">Kelebihan volume: ${item._base_item.bku_over_volume_months.map((month) => DRAFT_RKAS_MONTHS[month - 1]).join(", ")}</small>` : ""}
+    ${
+      item.bku_realization_details?.length
+        ? `<details class="draft-rkas-bku-details"><summary>Rincian BKU</summary><ul>${item.bku_realization_details.map((detail) => `<li>${escapeSpjFormValue(detail.no_bukti || "-")} · ${escapeSpjFormValue(detail.tanggal || "-")} · ${Number(detail.volume) || 0} ${escapeSpjFormValue(item.satuan || "")} × ${formatRupiah(detail.unit_price)} = ${formatRupiah(detail.amount)}${detail.allocations?.length ? ` (alokasi: ${detail.allocations.map((allocation) => `${DRAFT_RKAS_MONTHS[allocation.budget_month - 1]} ${Number(allocation.volume) || 0}`).join(", ")})` : ""}</li>`).join("")}</ul></details>`
+        : ""
+    }
     <div class="draft-rkas-item-copy">${draftRkasCopyButton(itemId, "ID barang")}</div>
   </div>`;
 }
 
 function draftRkasRowHtml(item, itemIndex) {
   const activityName = String(item.activity_name || "");
-  const itemName = String(item.nama_barang || "");
+  const itemName = draftRkasArkasName(item);
   const isBkuRealized = Boolean(item.has_bku_realization);
+  const isFullyRealized = isDraftRkasFullyRealized(item);
   const priceError = draftRkasPriceError(item);
   const changeStatus = getDraftRkasChangeStatus(item);
   const rowClass = [
@@ -4959,22 +5160,26 @@ function draftRkasRowHtml(item, itemIndex) {
       </td>
       <td data-draft-rkas-column="1"><textarea class="draft-rkas-control draft-rkas-explanation" rows="2"
         aria-label="Penjelasan kegiatan ${escapeSpjFormValue(itemName)}"
-        oninput="updateDraftRkasText(${itemIndex},'explanation',this.value)">${escapeSpjFormValue(item.explanation || "")}</textarea></td>
+        ${isFullyRealized ? 'readonly aria-readonly="true" title="Baris sudah terealisasi penuh."' : `oninput="updateDraftRkasText(${itemIndex},'explanation',this.value)"`}>${escapeSpjFormValue(item.explanation || "")}</textarea></td>
       <td data-draft-rkas-column="2" class="draft-rkas-account ${accountClass}">${draftRkasAccountCell(item)}</td>
       <td data-draft-rkas-column="3" class="draft-rkas-item ${itemClass}">${draftRkasItemCell(item, itemIndex)}</td>
       ${DRAFT_RKAS_MONTHS.map((month, monthIndex) => {
         const monthStatus = changeStatus.months?.[monthIndex] || "";
-        const monthClass =
-          monthStatus === "removed"
-            ? "is-draft-rkas-removed-month"
-            : monthStatus === "revised"
-              ? "is-draft-rkas-revised"
-              : "";
+        const monthClasses = [];
+        if (monthStatus === "removed") {
+          monthClasses.push("is-draft-rkas-removed-month");
+        } else if (monthStatus === "revised") {
+          monthClasses.push("is-draft-rkas-revised");
+        }
+        if (draftRkasRealizedVolume(item, monthIndex) > 0) {
+          monthClasses.push("is-draft-rkas-bku-month");
+        }
         return `
-          <td data-draft-rkas-column="${monthIndex + 4}" class="${monthClass}"><input class="draft-rkas-control draft-rkas-volume" type="number" min="0" step="any"
+          <td data-draft-rkas-column="${monthIndex + 4}" class="${monthClasses.join(" ")}"><input class="draft-rkas-control draft-rkas-volume" type="number" min="0" step="any"
             aria-label="Volume ${month} ${escapeSpjFormValue(itemName)}"
             value="${escapeSpjFormValue(item.monthly_volumes[monthIndex] || "")}"
-            ${isBkuRealized ? 'readonly aria-readonly="true" title="Volume berasal dari realisasi BKU."' : `oninput="updateDraftRkasVolume(${itemIndex},${monthIndex},this.value)"`}></td>`;
+            min="${draftRkasRealizedVolume(item, monthIndex)}"
+            ${isFullyRealized ? 'readonly aria-readonly="true" title="Baris sudah terealisasi penuh."' : `oninput="updateDraftRkasVolume(${itemIndex},${monthIndex},this.value,this)"`}></td>`;
       }).join("")}
       <td data-draft-rkas-column="16" class="draft-rkas-unit ${unitClass}">${isBkuRealized ? `<span class="draft-rkas-readonly-value">${escapeSpjFormValue(item.satuan || "")}</span>` : draftRkasUnitCell(item, itemIndex)}</td>
       <td data-draft-rkas-column="17" class="draft-rkas-price-cell ${priceClass}">
@@ -4983,7 +5188,7 @@ function draftRkasRowHtml(item, itemIndex) {
           aria-invalid="${Boolean(priceError)}"
           aria-describedby="draft-rkas-price-error-${itemIndex}"
           value="${formatDraftRkasUnitPrice(item.unit_price)}"
-          ${isBkuRealized ? 'readonly aria-readonly="true" title="Harga berasal dari realisasi BKU."' : `oninput="updateDraftRkasUnitPrice(${itemIndex},this)"`}>
+          ${isFullyRealized ? 'readonly aria-readonly="true" title="Baris sudah terealisasi penuh."' : `oninput="updateDraftRkasUnitPrice(${itemIndex},this)"`}>
         <small>${draftRkasPriceHint(item)}</small>
         <small id="draft-rkas-price-error-${itemIndex}" class="draft-rkas-price-error"${priceError ? "" : " hidden"}>${escapeSpjFormValue(priceError)}</small>
       </td>
@@ -5007,7 +5212,7 @@ function updateDraftRkasSaveButton() {
       !buildDraftRkasExcelRows(draftRkasItems, isDraftRkasRemovedItem).length;
   }
   if (!saveButton) return;
-  saveButton.disabled = draftRkasItems.some((item) =>
+  saveButton.disabled = activeDraftRkasItems().some((item) =>
     draftRkasPriceError(item),
   );
   saveButton.title = saveButton.disabled
@@ -5125,7 +5330,7 @@ function draftRkasFilterDisplayValue(item, columnIndex) {
 
 function draftRkasFilterOptions(columnIndex) {
   const options = new Map();
-  draftRkasItems.forEach((item) => {
+  activeDraftRkasItems().forEach((item) => {
     const value = getDraftRkasColumnValue(
       item,
       columnIndex,
@@ -5503,10 +5708,18 @@ function bindDraftRkasColumnMenus(container) {
   });
 }
 
-function refreshDraftRkasChangeHighlight() {
-  document
-    .querySelectorAll("#draft-rkas-list [data-draft-rkas-row]")
-    .forEach((row) => {
+function refreshDraftRkasChangeHighlight(itemIndex = null) {
+  const container = document.getElementById("draft-rkas-list");
+  if (!container) return;
+  const rows =
+    itemIndex == null
+      ? container.querySelectorAll("[data-draft-rkas-row]")
+      : [
+          container.querySelector(
+            `[data-draft-rkas-row="${itemIndex}"]`,
+          ),
+        ].filter(Boolean);
+  rows.forEach((row) => {
       const itemIndex = Number(row.dataset.draftRkasRow);
       const item = draftRkasItems[itemIndex];
       if (!item) return;
@@ -5574,6 +5787,7 @@ function renderDraftRkas() {
     getDraftRkasSortState(),
     draftRkasLineAmount,
   )
+    .filter(({ item }) => !isDraftRkasRemovedItem(item))
     .map(({ item, index }) => draftRkasRowHtml(item, index))
     .join("");
   container.innerHTML = `
@@ -5607,7 +5821,7 @@ function renderDraftRkas() {
         </tbody>
         <tfoot><tr>
           <th colspan="18" data-draft-rkas-footer-label>Jumlah Anggaran</th>
-          <th id="draft-rkas-footer-total" data-draft-rkas-column="18" class="draft-rkas-footer-total">${formatRupiah(draftRkasItems.reduce((sum, item) => sum + draftRkasLineAmount(item), 0))}</th>
+          <th id="draft-rkas-footer-total" data-draft-rkas-column="18" class="draft-rkas-footer-total">${formatRupiah(activeDraftRkasItems().reduce((sum, item) => sum + draftRkasLineAmount(item), 0))}</th>
           <th data-draft-rkas-column="19"></th>
         </tr></tfoot>
       </table>
@@ -5617,7 +5831,6 @@ function renderDraftRkas() {
       <div class="draft-rkas-change-legend" aria-label="Status perubahan Draft RKAS">
         <span><i class="draft-rkas-change-key is-draft-rkas-new"></i>Baru</span>
         <span><i class="draft-rkas-change-key is-draft-rkas-revised"></i>Direvisi</span>
-        <span><i class="draft-rkas-change-key is-draft-rkas-removed"></i>Dihapus</span>
       </div>
     </div>`;
   const table = container.querySelector(".draft-rkas-table");
@@ -5628,7 +5841,7 @@ function renderDraftRkas() {
   updateDraftRkasTotals();
 }
 
-function exportDraftRkasExcel() {
+async function exportDraftRkasExcel() {
   if (!draftRkasContext) {
     showToast("Warning!", "Pilih konteks RKAS sebelum mengekspor.");
     return;
@@ -5643,32 +5856,56 @@ function exportDraftRkasExcel() {
     return;
   }
 
-  const worksheet = XLSX.utils.json_to_sheet(rows);
-  worksheet["!cols"] = [
-    { wch: 28 },
-    { wch: 36 },
-    { wch: 18 },
-    { wch: 42 },
-    { wch: 42 },
-    ...Array(12).fill({ wch: 10 }),
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 18 },
-  ];
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, "Draft RKAS");
-
-  const year = draftRkasContext.fiscal_year || "RKAS";
   const budgetName =
     draftRkasContext.budget_name ||
     draftRkasContext.budget_label ||
     "Anggaran";
-  const safeName = `${year}_${budgetName}`
-    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
-    .replace(/\s+/g, "_")
-    .slice(0, 80);
-  XLSX.writeFile(workbook, `Draft_RKAS_${safeName}.xlsx`);
-  showToast("Berhasil!", `${rows.length} baris Draft RKAS diekspor ke Excel.`);
+  try {
+    const response = await apiFetch(`${API_BASE}/rkas/draft/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fiscal_year: Number(draftRkasContext.fiscal_year) || 0,
+        budget_name: budgetName,
+        rows,
+      }),
+    });
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const result = await response.json();
+        detail = result.detail ? ` ${result.detail}` : "";
+      } catch {
+        detail = "";
+      }
+      throw new Error(`Ekspor Excel gagal (${response.status}).${detail}`);
+    }
+
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const filenameMatch = disposition.match(/filename="([^"]+)"/i);
+    const fallbackName = `Draft_RKAS_${draftRkasContext.fiscal_year || "RKAS"}_${budgetName}.xlsx`;
+    const filename =
+      filenameMatch?.[1] ||
+      fallbackName
+        .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
+        .replace(/\s+/g, "_")
+        .slice(0, 120);
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+    showToast("Berhasil!", `${rows.length} baris Draft RKAS diekspor ke Excel.`);
+  } catch (error) {
+    showToast(
+      "Error!",
+      error instanceof Error ? error.message : "Ekspor Excel gagal.",
+    );
+  }
 }
 
 function addDraftRkasRow() {
@@ -5709,26 +5946,47 @@ async function saveDraftRkas() {
     showToast("Warning!", "Pilih konteks RKAS sebelum menyimpan draft.");
     return;
   }
+  const draftTotal = activeDraftRkasItems().reduce(
+    (total, item) => total + draftRkasLineAmount(item),
+    0,
+  );
+  const balance = calculateRkasPaguBalance(draftRkasBudget, draftTotal);
+  if (balance.paguDifference > 0) {
+    showToast(
+      "Warning!",
+      `Jumlah Draft melebihi Pagu RKAS sebesar ${formatRupiah(balance.paguDifference)}. Sesuaikan Draft atau periksa realisasi BKU sebelum menyimpan.`,
+    );
+    return;
+  }
   const items = [];
-  const duplicateKeys = new Set();
+  const duplicateItems = [];
   for (const item of draftRkasItems.filter(
-    (draftItem) => draftItem.master_barang_arkas_id,
+    (draftItem) =>
+      draftItem.master_barang_arkas_id != null ||
+      draftItem.source_item_id ||
+      draftItem.source_snapshot ||
+      String(draftItem.nama_barang_custom || "").trim(),
   )) {
     const isRemoved = isDraftRkasRemovedItem(item);
     if (!isRemoved) {
-      const duplicateKey = draftRkasDuplicateKey(item);
-      if (duplicateKeys.has(duplicateKey)) {
+      if (
+        duplicateItems.some((duplicate) =>
+          draftRkasDuplicateMatches(duplicate, item),
+        )
+      ) {
         showToast(
           "Warning!",
-          "Draft RKAS memiliki baris dengan nama kegiatan, nama barang, satuan, dan harga satuan yang sama.",
+          "Draft RKAS memiliki baris dengan kegiatan, rekening, barang, satuan, dan harga satuan yang sama.",
         );
         return;
       }
-      duplicateKeys.add(duplicateKey);
+      duplicateItems.push(item);
     }
-    const monthlyVolumes = item.monthly_volumes.map((volume) =>
-      volume === "" ? 0 : Number(volume),
-    );
+    const monthlyVolumes = isRemoved
+      ? Array(12).fill(0)
+      : item.monthly_volumes.map((volume) =>
+          volume === "" ? 0 : Number(volume),
+        );
     if (
       monthlyVolumes.length !== 12 ||
       monthlyVolumes.some((volume) => !Number.isFinite(volume) || volume < 0)
@@ -5743,9 +6001,22 @@ async function saveDraftRkas() {
       item.unit_price === null || item.unit_price === ""
         ? null
         : Number(item.unit_price);
+    if (!item.source_snapshot) {
+      const base = findDraftRkasBaseItem(item);
+      if (base) {
+        const reference = findDraftRkasReferenceForBaseItem(base);
+        item.source_item_id = item.source_item_id || base.item_id;
+        item.source_snapshot = draftRkasSourceIdentity(
+          base,
+          reference?.nama_barang || base.source_description,
+          item.master_barang_arkas_id ?? reference?.id ?? null,
+        );
+      }
+    }
     items.push({
-      master_barang_arkas_id: item.master_barang_arkas_id,
-          source_item_id: item.source_item_id || null,
+      master_barang_arkas_id: item.master_barang_arkas_id ?? null,
+      source_item_id: item.source_item_id || null,
+      source_snapshot: item.source_snapshot || null,
       activity_code: draftRkasActivityCode(item),
       activity_name: item.activity_name || "",
       unit: item.satuan || "",
@@ -7299,18 +7570,8 @@ async function syncMasterBarangArkas() {
       renderAsyncPanel(syncStatus, "cancelled", "Sinkronisasi dibatalkan");
       return;
     }
-    if (!imported.items?.length) {
-      renderAsyncPanel(
-        syncStatus,
-        "warning",
-        "Referensi barang tidak ditemukan",
-        `Tidak ada referensi barang aktif untuk tahun ${context.fiscal_year}.`,
-      );
-      showToast(
-        "Warning!",
-        `Tidak ditemukan referensi barang aktif untuk tahun anggaran ${context.fiscal_year}.`,
-      );
-      return;
+    if (!Array.isArray(imported.items)) {
+      throw new Error("Data referensi barang dari ARKAS tidak valid.");
     }
 
     const importedCount = imported.items.length;
@@ -7325,7 +7586,12 @@ async function syncMasterBarangArkas() {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data: imported.items }),
+        body: JSON.stringify({
+          fiscal_year: context.fiscal_year,
+          source_fund_id: context.source_fund_id,
+          replace_scope: true,
+          data: imported.items,
+        }),
       },
     );
     const result = await response.json();
@@ -7338,7 +7604,7 @@ async function syncMasterBarangArkas() {
       "Memuat ulang daftar barang",
       `${result.total.toLocaleString("id-ID")} barang tersimpan untuk ${contextLabel}.`,
     );
-    await loadMasterBarangArkas();
+    await loadMasterBarangArkas(context, true);
     const scopeSelect = document.getElementById("barang-scope-filter");
     if (scopeSelect) {
       scopeSelect.value = scopeFilterValue({ ...context, budget_id: "" });
@@ -7348,12 +7614,12 @@ async function syncMasterBarangArkas() {
       syncStatus,
       "success",
       "Sinkronisasi selesai",
-      `${result.created_count.toLocaleString("id-ID")} baru • ${result.updated_count.toLocaleString("id-ID")} diperbarui • ${result.unchanged_count.toLocaleString("id-ID")} tetap.`,
+      `${result.created_count.toLocaleString("id-ID")} baru • ${result.updated_count.toLocaleString("id-ID")} diperbarui • ${result.unchanged_count.toLocaleString("id-ID")} tetap • ${result.deleted_count.toLocaleString("id-ID")} usang dihapus.`,
     );
     showToast(
       "Berhasil!",
       `${result.created_count} barang ditambahkan, ${result.updated_count} diperbarui, ` +
-        `${result.unchanged_count} tetap. Data sudah disimpan di database aplikasi.`,
+        `${result.unchanged_count} tetap, ${result.deleted_count} referensi lama dihapus. Data sudah disimpan di database aplikasi.`,
     );
   } catch (error) {
     renderAsyncPanel(
@@ -8035,8 +8301,11 @@ window.switchTab = function (tab) {
       case "master-barang":
         searchInput.placeholder = "Cari referensi barang...";
         if (searchContainer) searchContainer.classList.remove("hidden");
-        if (masterBarangArkasLoaded) renderMasterBarangArkas(0);
-        else loadMasterBarangArkas();
+        if (masterBarangArkasLoaded || masterBarangArkasLatestLoaded) {
+          renderMasterBarangArkas(0);
+        } else {
+          loadMasterBarangArkas();
+        }
         break;
 
       case "draft-rkas":
@@ -12793,7 +13062,7 @@ function initApp() {
                 <h3 class="data-view-title">${iconSvg("package", 17)} Data Referensi Barang ARKAS</h3>
                 <div class="scope-filter-toolbar">
                     <label for="barang-scope-filter" style="font-size:12px;">Filter tahun / sumber dana:</label>
-                    <select id="barang-scope-filter" class="form-control" onchange="renderMasterBarangArkas(0)" style="max-width:320px;">
+                    <select id="barang-scope-filter" class="form-control" onchange="changeMasterBarangScope()" style="max-width:320px;">
                         <option value="all">Semua tahun / sumber dana</option>
                     </select>
                     <button class="btn btn-primary" onclick="switchTab('draft-rkas')">Buka Draft RKAS</button>
@@ -13067,6 +13336,7 @@ window.initApp = initApp;
 window.loadPengaturan = loadPengaturan;
 window.loadMasterKegiatan = loadMasterKegiatan;
 window.loadMasterBarangArkas = loadMasterBarangArkas;
+window.changeMasterBarangScope = changeMasterBarangScope;
 window.loadKwitansiList = loadKwitansiList;
 window.exportKwitansiListExcel = exportKwitansiListExcel;
 window.renderKwitansiList = renderKwitansiList;

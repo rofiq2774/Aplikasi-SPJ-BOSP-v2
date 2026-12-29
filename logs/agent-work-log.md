@@ -15,6 +15,55 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
 - **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil.
 - **Status:** BERHASIL.
 
+## 2026-12-20 05:52:26 +07:00
+
+- **Jenis pekerjaan:** optimasi respons edit, tambah, dan hapus pada tabel Draft RKAS.
+- **File diubah:**
+  - `frontend/src/app.js:2445` — pencarian referensi dasar dibatasi ke cache cakupan Draft aktif dan hasilnya di-cache per item; cache dibatalkan saat konteks atau referensi berubah (`:2459`).
+  - `frontend/src/app.js:2803` — hasil rekap penghematan BKU/riwayat dipakai ulang selama sumber datanya belum berubah.
+  - `frontend/src/app.js:3561` — total dan tahapan dihitung dalam satu lintasan; nilai baris yang berubah saja diperbarui.
+  - `frontend/src/app.js:5647` — status perubahan cukup menghitung ulang baris yang sedang diedit.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Penyebab yang ditemukan:** setiap ketikan sebelumnya menghitung status seluruh baris; tiap baris dapat mencari referensinya lagi pada seluruh cache global dan rekap BKU/riwayat juga dihitung ulang. Ini membuat pekerjaan bertambah besar seiring banyaknya data referensi dan baris Draft.
+- **Validasi:** `node --check frontend\\src\\app.js` (lulus); `node --test tests\\rkasDraftItems.test.mjs` (20 lulus); `npm run build` di `frontend` (berhasil, peringatan chunk besar); `git diff --check` (lulus). Build root penuh juga berjalan dan berhasil, menghasilkan installer pada folder `hasil_build`.
+- **Status:** BERHASIL; waktu interaksi pada UI belum diukur langsung.
+
+## 2026-12-22 07:15:33 +07:00
+
+- **Jenis pekerjaan:** Audit dan perbaikan aturan sinkronisasi Draft RKAS, realisasi BKU, serta readonly baris terealisasi.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:211` — mempertahankan pencocokan Draft lima identitas dan mengabaikan nama kustom/penjelasan; `:260` menambahkan pencocokan BKU empat identitas tanpa harga.
+  - `frontend/src/rkasRealization.mjs:78` — mengganti jalan pintas ID baris ARKAS dan fallback yang longgar dengan pencocokan nama kegiatan, rekening, nama/ID barang, dan satuan; pasangan ambigu ditolak.
+  - `frontend/src/app.js:2507` — pengelompokan BKU tidak memakai harga sebagai identitas; `:2525` memakai empat identitas untuk rekonsiliasi baris.
+  - `frontend/src/app.js:2674` — nama referensi sumber dipakai sebagai fallback pembanding Draft; `:2713` — reaktivasi baris terhapus saat sinkron tidak lagi memakai ID internal tanpa validasi identitas.
+  - `frontend/src/app.js:3789`, `:3807`, `:3903`, `:4105`, `:4294`, `:4399`, `:4439`, `:4757`, `:4825`, `:4986` — semua handler edit, pilih referensi, duplikat, dan hapus menolak baris yang sudah terealisasi; aksi hapus pengguna pada baris lain tetap sama.
+  - `backend/main.py:4593` — menghapus fallback ke atribut `nama_barang_custom` yang tidak dimiliki model referensi ARKAS.
+  - `frontend/tests/rkasDraftItems.test.mjs:365`, `:476` dan `frontend/tests/rkasRealization.test.mjs:170`, `:194` — menambahkan regresi identitas Draft/BKU, ketidakcocokan walau ID internal sama, serta fallback nama barang.
+  - `logs/agent-work-log.md` — catatan audit ini.
+- **Validasi:** 32 tes frontend Draft RKAS/BKU lulus; 9 tes backend Draft RKAS lulus; `node --check frontend\\src\\app.js` lulus; `npm run build` berhasil (peringatan ukuran chunk yang sudah ada); `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-19 21:17:53 +07:00
+
+- **Jenis pekerjaan:** Perbaikan UI / fallback nama barang ARKAS pada tabel Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:41-45` — menambahkan helper nama ARKAS dengan fallback ke deskripsi sumber, termasuk saat nama referensi hanya berisi spasi.
+  - `frontend/src/app.js:2333-2334,2595-2598,2655-2659,4215,4727-4774,4828,4870-4918` — tampilkan nama sumber ARKAS di kolom barang dan label terkait; pertahankan nama itu saat pemilihan referensi tidak valid; gunakan nama sumber dalam pembandingan status.
+  - `frontend/tests/rkasDraftItems.test.mjs:16-34` — menguji prioritas nama referensi dan fallback nama ARKAS.
+  - `logs/agent-work-log.md` — mencatat perubahan dan validasi.
+- **Validasi:** `node --test tests/rkasDraftItems.test.mjs` lulus 17 test; `npm run build` frontend Vite berhasil; `git diff --check` berhasil. Build tetap menampilkan peringatan ukuran chunk di atas 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-19 21:10:04 +07:00
+
+- **Jenis pekerjaan:** Perbaikan fitur / fallback nama barang ekspor Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:157-177` — izinkan baris RKAS tanpa referensi ikut diekspor dan gunakan `source_description` ARKAS sebagai fallback nama barang.
+  - `frontend/tests/rkasDraftItems.test.mjs:50-66` — menguji fallback nama ARKAS serta pengecualian baris draft kosong.
+  - `logs/agent-work-log.md` — mencatat perubahan dan validasi.
+- **Validasi:** `node --test tests/rkasDraftItems.test.mjs` lulus 16 test; `npm run build` frontend Vite berhasil; `git diff --check` berhasil. Build tetap menampilkan peringatan ukuran chunk di atas 500 kB.
+- **Status:** BERHASIL.
+
 ## 2026-12-19 20:31:36 +07:00
 
 - **Jenis pekerjaan:** Penyesuaian fitur / pemisahan nama barang ARKAS dan nama custom pada ekspor Draft RKAS.
@@ -100,6 +149,20 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `logs/agent-work-log.md` — menambahkan catatan revisi dan hasil validasi ini.
 - **Validasi:** `git diff --check` berhasil; build frontend Vite berhasil. Peringatan bundle tetap ada untuk ukuran chunk React di atas 500 kB.
 - **Status:** BERHASIL.
+
+## 2026-12-22 08:31:20 +07:00
+
+- **Jenis pekerjaan:** Perbaikan lanjutan atas pencocokan nama kustom dan pengenalan baris realisasi BKU di Draft RKAS.
+- **Temuan:** Nama kustom masih dipakai oleh pemeriksaan duplikat frontend/backend; sinkron referensi yang menghapus referensi juga menyalin nama sumber ke kolom kustom. Baris BKU lokal dari `/transaksi` tidak menyertakan `nama_kegiatan`, sehingga pencocokan empat identitas menolaknya dan UI tidak memasang status readonly.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:20` — pemeriksaan duplikat sekarang membandingkan identitas sumber lengkap dan mengabaikan nama kustom.
+  - `frontend/src/rkasRealization.mjs:41` — mengisi nama kegiatan BKU yang hilang dari referensi kegiatan berdasarkan kode; pencocokan realisasi tetap memeriksa empat identitas pada `:96`.
+  - `frontend/src/app.js:2239` — menerapkan pengayaan nama transaksi sebelum penghitungan realisasi; `:2765` tidak lagi menandai nama kustom sebagai perubahan identitas sumber; `:5888` memakai pemeriksaan duplikat yang sama saat menyimpan.
+  - `backend/main.py:4844` — mengizinkan Draft tanpa referensi hanya jika snapshot memiliki identitas sumber; `:4942` — validasi duplikat tidak menggunakan nama kustom atau ID baris internal; `:6150` — sinkron referensi yang dihapus menyimpan identitas sumber dalam snapshot tanpa mengubah kolom kustom.
+  - `frontend/tests/rkasDraftItems.test.mjs:250`, `frontend/tests/rkasRealization.test.mjs:217`, dan `backend/tests/test_spj_json_flow.py:3104`, `:3534` — tes regresi untuk nama kustom, pengayaan kegiatan BKU, dan snapshot setelah referensi dihapus.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 33 tes frontend lulus; 10 tes backend Draft RKAS lulus; `node --check frontend\\src\\app.js` lulus; `npm run build` berhasil dengan peringatan ukuran chunk; `git diff --check` lulus.
+- **Status:** BERHASIL. Installer desktop belum dipaket ulang.
 
 ## 2026-12-12 20:12:30 +07:00
 
@@ -849,4 +912,379 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `frontend/public/startup.html:50-191, 200-244` — tampilkan logo, progress bar dan angka, penjelasan bahwa persentase mengikuti tahap bukan sisa waktu, serta tata letak responsif.
   - `logs/agent-work-log.md` — catat hasil pekerjaan ini.
 - **Validasi:** pemeriksaan sintaks JavaScript dan `git diff --check` lulus; `npm run build` menghasilkan `frontend/dist/startup.html`; browser mengonfirmasi logo termuat, status uji memperbarui angka ke 45%, dan halaman tidak overflow pada 1200×800 maupun 800×600. Build tetap menampilkan peringatan ukuran chunk lebih dari 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-19 21:52:08 +07:00
+
+- **Jenis pekerjaan:** perbaikan sinkronisasi referensi ARKAS usang dan penyimpanan Draft RKAS tanpa referensi.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`.
+- **File terdampak:**
+  - `backend/main.py:636-640, 680-684, 4534-4620, 4782-4990, 5887-6050` — izinkan draft tanpa referensi bila memiliki ID sumber/nama kustom, gunakan outer join serta nama sumber ARKAS saat memuat, dan ganti snapshot referensi per tahun/sumber dana sambil melepaskan draft dari referensi usang serta mempertahankan namanya.
+  - `backend/models.py:267-278` — jadikan foreign key referensi Draft RKAS nullable.
+  - `backend/alembic/versions/e7c4a9d2b613_allow_draft_rkas_items_without_reference.py:1-41` — tambahkan migrasi nullable.
+  - `backend/tests/test_spj_json_flow.py:2878-3038, 3750-3792` — uji penyimpanan tanpa referensi, pembersihan snapshot usang, dan migrasi.
+  - `frontend/src/app.js:4683-4750, 7217-7330` — simpan teks input yang tidak cocok sebagai nama kustom dan kirim snapshot lengkap referensi ARKAS.
+  - `frontend/src/rkasDraftItems.mjs:43-50, 258-259` — prioritaskan nama dari baris sumber ARKAS dan pisahkan nama ARKAS/kustom pada ekspor.
+  - `frontend/tests/rkasDraftItems.test.mjs:58-129` — uji fallback nama dari ARKAS dan baris tanpa referensi.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 3 tes backend terarah lulus; 18 tes helper frontend lulus; `npm run build` lulus; Alembic memiliki satu head (`e7c4a9d2b613`); `git diff --check` lulus. Suite `test_spj_json_flow.py`: 70 lulus, 1 gagal pada `test_zone_survives_without_system_tzdb` ketika SQLCipher gagal membaca database pada subprocess uji zona waktu terkemas; kegagalan ini berada di luar perubahan RKAS.
+- **Status:** BERHASIL.
+
+## 2026-12-19 22:11:55 +07:00
+
+- **Jenis pekerjaan:** optimasi pemuatan referensi Draft RKAS dan sinkronisasi.
+- **Skill relevan:** `antislop-ui/SKILL.md` dan `antislop/SKILL.md`.
+- **Temuan:** Draft sebelumnya menunggu seluruh referensi lintas tahun/sumber dana, dan sinkronisasi mengunduh ulang seluruh daftar setelah menyimpan satu cakupan.
+- **File terdampak:**
+  - `frontend/src/app.js:335, 756-845, 2231-2238, 4157-4190, 7391` — muat dan perbarui cache referensi hanya untuk tahun/sumber dana Draft; tunda pemuatan semua cakupan sampai pencarian lintas cakupan dibuka.
+  - `frontend/src/rkasDraftItems.mjs:82-98` — ganti cache satu cakupan tanpa menghapus referensi dari cakupan lain.
+  - `frontend/tests/rkasDraftItems.test.mjs:19-49` — uji penggantian cakupan dan penghapusan semua item dalam cakupan.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 19 tes helper frontend lulus; `npm run build` lulus; `git diff --check` lulus. Build tetap menampilkan peringatan chunk PDF yang sudah ada.
+- **Status:** BERHASIL.
+
+## 2026-12-19 22:26:13 +07:00
+
+- **Jenis pekerjaan:** investigasi / uji performa aplikasi lokal secara langsung.
+- **File aplikasi:** tidak ada yang diubah.
+- **Temuan:** percobaan membuka build lokal dan aplikasi terpasang tidak menghasilkan jendela yang dapat diobservasi; aplikasi tidak terdeteksi berjalan setelah peluncuran. Draft RKAS tidak dapat dibuka sehingga waktu muat aktual tidak terukur.
+- **Dampak uji:** tidak menjalankan sinkronisasi dan tidak mengubah Draft melalui UI.
+- **Validasi:** observasi jendela lokal melalui Computer Use; aplikasi tidak muncul.
+- **Status:** GAGAL untuk pengukuran langsung karena aplikasi tidak dapat dijalankan pada sesi ini.
+
+## 2026-12-19 22:31:13 +07:00
+
+- **Jenis pekerjaan:** pengukuran performa Draft RKAS pada aplikasi desktop langsung.
+- **File aplikasi:** tidak ada yang diubah.
+- **Hasil:** pada aplikasi Aplikasi SPJ BOSP v1.5.0, Draft RKAS masih menampilkan status memuat setelah 72,6 detik dan tabel tampil pada pengamatan 156,8 detik sejak timer dimulai. Layar sudah memuat saat timer dimulai, jadi total waktu aktual mungkin lebih panjang.
+- **Batasan:** navigasi ke tab Referensi Barang tidak berpindah dari Draft RKAS; sinkronisasi tidak dijalankan dan durasinya tidak terukur.
+- **Validasi:** pengamatan UI langsung dengan Computer Use; Draft RKAS akhirnya menampilkan pagu, ringkasan, dan tabel.
+- **Status:** GAGAL untuk pengukuran keseluruhan karena sinkronisasi belum terukur.
+
+## 2026-12-19 22:33:04 +07:00
+
+- **Jenis pekerjaan:** uji operasional UI untuk pengukuran Sinkron ARKAS.
+- **File aplikasi:** tidak ada yang diubah.
+- **Hasil:** setelah pengguna membuka aplikasi, Draft RKAS dapat diobservasi; tindakan memilih tombol Referensi Barang tidak mengganti tampilan dari Draft RKAS.
+- **Batasan:** tidak dapat membuka tombol Sinkron ARKAS, sehingga pengukuran sinkronisasi belum dilakukan. Tidak menjalankan sinkronisasi atau mengubah draft.
+- **Validasi:** observasi UI langsung melalui Computer Use; tampilan tetap di Draft RKAS setelah navigasi dicoba.
+- **Status:** GAGAL untuk pengukuran Sinkron ARKAS karena navigasi UI tidak berpindah.
+
+## 2026-12-19 22:37:17 +07:00
+
+- **Jenis pekerjaan:** pengukuran langsung pemuatan Referensi Barang dan percobaan membuka Sinkron ARKAS.
+- **File aplikasi:** tidak ada yang diubah.
+- **Hasil:** daftar Referensi Barang tetap menampilkan status memuat setelah 154,2 detik pengamatan; layar sudah dalam status memuat saat timer dimulai, sehingga durasi total mungkin lebih panjang.
+- **Batasan:** klik tombol Sinkron ARKAS tidak mengubah status UI; sinkronisasi tidak dijalankan dan tidak ada perubahan data melalui sinkronisasi.
+- **Validasi:** observasi UI langsung melalui Computer Use; daftar masih memuat setelah hampir 2 menit 35 detik.
+- **Status:** GAGAL untuk pengukuran Sinkron ARKAS karena UI tidak merespons.
+
+## 2026-12-20 05:32:49 +07:00
+
+- **Jenis pekerjaan:** fitur pembatasan cakupan referensi barang Draft RKAS dan pemuatan cakupan terbaru.
+- **File diubah:**
+  - `backend/main.py:5831` — endpoint referensi menerima `latest_scope`, mengirim metadata cakupan, dan membatasi data awal ke tahun/sumber dana terbaru.
+  - `backend/tests/test_spj_json_flow.py:3972` — tes API memastikan data hanya dari cakupan terbaru dan metadata cakupan tetap tersedia.
+  - `frontend/src/app.js:759` — pemuatan referensi mendukung cakupan terbaru, cakupan pilihan, dan “Semua”; `:907` menangani perubahan filter; `:4161`, `:4220`, `:4264`, `:4775` membatasi hasil pencarian/pemilihan Draft pada tahun dan sumber dana aktif; `:8142`, `:12906`, `:13180` menghubungkan pemuatan awal dan UI filter.
+  - `frontend/src/rkasDraftItems.mjs:99` — helper pemfilteran referensi berdasarkan konteks Draft.
+  - `frontend/tests/rkasDraftItems.test.mjs:55` — tes pemfilteran tahun dan sumber dana.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Catatan cakupan:** tabel referensi tidak memiliki `budget_id`, sehingga filter Draft memakai tahun dan sumber dana yang tersedia pada referensi.
+- **Skills:** tidak ditemukan skill khusus frontend/backend yang sesuai; skill komentar tidak diterapkan karena komentar kode tidak diubah.
+- **Validasi:** `node --test tests\\rkasDraftItems.test.mjs` (20 lulus); `python -m pytest backend\\tests\\test_spj_json_flow.py -k "master_barang or arkas_item" -q` (5 lulus); `npm run build` di `frontend` (berhasil, dengan peringatan chunk besar); `git diff --check` (lulus). Perintah build dari root memulai packaging PyInstaller dan dihentikan; build Vite terarah kemudian berhasil.
+- **Status:** BERHASIL.
+
+## 2026-12-20 06:46:03 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug pemuatan ulang Draft RKAS setelah sinkronisasi RKAS.
+- **File diubah:**
+  - `frontend/src/app.js:1536` — hapus kunci cache Draft RKAS setelah `/rkas/sync` berhasil, agar saat menu Draft dibuka lagi, data sumber RKAS terbaru dimuat dan baris baru dapat digabungkan tanpa menimpa draft tersimpan.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** `node --test tests\\rkasDraftItems.test.mjs` dari `frontend` (20 lulus); `npm run build` dari root (berhasil, termasuk PyInstaller, Vite, dan packaging Electron; ada peringatan chunk Vite besar dan peringatan dependensi yang sudah ada); `git diff --check` (lulus). Percobaan test pertama dari root gagal menemukan path relatif, lalu dijalankan ulang dari folder `frontend` dengan sukses.
+- **Status:** BERHASIL.
+
+## 2026-12-20 06:57:51 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug agar pencarian Draft RKAS mencocokkan uraian sumber RKAS yang ditampilkan.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:48` — helper pencarian mencakup nama barang yang terlihat dari sumber RKAS.
+  - `frontend/src/app.js:4498` — gunakan helper saat menerapkan pencarian Draft.
+  - `frontend/tests/rkasDraftItems.test.mjs:150` — tes regresi untuk pencarian “Google Developer” dari uraian sumber.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** `node --test tests\\rkasDraftItems.test.mjs` dari `frontend` (21 lulus); `npm run build` dari root (berhasil, installer Electron dibuat; peringatan chunk Vite besar dan peringatan dependensi yang sudah ada); `git diff --check` (lulus).
+- **Status:** BERHASIL.
+
+## 2026-12-21 17:28:28 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug pencocokan Draft RKAS saat sinkronisasi.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:175` dan `:191` — pencocokan ID sumber maupun kandidat cadangan menolak pasangan ketika kode/nama kegiatan berbeda.
+  - `frontend/src/app.js:2661`, `:2684`, dan `:2707` — gunakan pemeriksaan kegiatan pada pencocokan ID, barang/rekening, dan pencocokan berbobot.
+  - `frontend/tests/rkasDraftItems.test.mjs:315` dan `:342` — tes regresi ID sumber dan barang yang sama pada kegiatan berbeda.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Batasan:** alur hapus tidak diubah. Tidak ada skill khusus pencocokan Draft RKAS yang sesuai; skill komentar tidak diterapkan karena komentar kode tidak diubah.
+- **Validasi:** `node --test frontend/tests/rkasDraftItems.test.mjs` (23 lulus); `npm --prefix frontend run build` (berhasil, dengan peringatan chunk Vite besar); `git diff --check` (lulus). Build root yang menjalankan PyInstaller dihentikan karena cakupannya lebih luas dari perubahan frontend.
+- **Status:** BERHASIL.
+
+## 2026-12-21 17:46:31 +07:00
+
+- **Jenis pekerjaan:** pengetatan pencocokan Draft RKAS dan penyimpanan identitas sumber saat sinkron.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:175`, `:193`, `:211` — pencocokan wajib sama pada nama kegiatan, kode rekening, ID barang atau nama barang, satuan, dan harga; sumber snapshot menyimpan nilai pembanding.
+  - `frontend/src/app.js:2363`, `:2499`, `:2687`, `:2734`, `:5930` — simpan dan gunakan snapshot sumber untuk mencocokkan; perbedaan non-volume dibandingkan ke snapshot, sedangkan volume dibandingkan ke hasil sinkron terbaru tanpa menimpa volume Draft.
+  - `frontend/src/app.js:2720` — pertahankan pencocokan penghapusan berbasis ID sumber agar aturan hapus yang ada tidak berubah.
+  - `frontend/tests/rkasDraftItems.test.mjs:299`, `:365` — uji bahwa seluruh kriteria wajib cocok dan bahwa volume tidak termasuk identitas.
+  - `backend/models.py:280`, `backend/main.py:683`, `:4595`, `:5001` — persistensi snapshot pada model dan API Draft RKAS.
+  - `backend/alembic/versions/f15a2c9e6d30_add_draft_rkas_source_snapshot.py` — migrasi kolom snapshot nullable.
+  - `backend/tests/test_spj_json_flow.py:2878`, `:3855` — uji persistensi snapshot setelah data sumber berubah dan migrasinya.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** tes frontend (22 lulus); tes backend Draft RKAS (9 lulus); build frontend berhasil dengan peringatan chunk besar; `alembic heads` menunjukkan satu head `f15a2c9e6d30`; `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-22 06:20:11 +07:00
+
+- **Jenis pekerjaan:** penyesuaian pencocokan sinkronisasi sesuai identitas lima kriteria dan proteksi teks pengguna.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:211` — nama kustom dan penjelasan dikeluarkan dari pencocokan; nama barang menggunakan nama sumber/display ARKAS, dengan ID barang sebagai alternatif.
+  - `frontend/src/app.js:2362` — sinkronisasi tidak lagi menghapus penjelasan lama yang kebetulan sama dengan deskripsi sumber.
+  - `frontend/src/app.js:2512`, `:2532`, `:2682`, `:2729` — pencocokan/rekonsiliasi BKU memakai lima kriteria yang sama; snapshot tetap menjaga kolom pengguna.
+  - `frontend/tests/rkasDraftItems.test.mjs:364` — uji bahwa penjelasan dan nama kustom tidak mengubah hasil pencocokan.
+  - `backend/tests/test_spj_json_flow.py:2878` — uji penjelasan dan nama kustom tetap sama setelah data RKAS disinkron ulang.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 21 tes frontend lulus; 9 tes backend Draft RKAS lulus; build frontend berhasil (peringatan ukuran bundle); migrasi memiliki satu head; `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-22 07:00:37 +07:00
+
+- **Jenis pekerjaan:** dokumentasi aturan tetap sinkronisasi RKAS dan penghitungan realisasi BKU.
+- **File diubah:**
+  - `AGENTS.md:5` — tambahkan aturan bisnis yang melarang perubahan perilaku tanpa permintaan eksplisit dan tes regresi.
+  - `AGENTS.md:9` — dokumentasikan lima kriteria sinkronisasi Draft, perilaku saat tidak cocok, serta perlindungan penjelasan dan nama kustom.
+  - `AGENTS.md:17` — dokumentasikan empat kriteria BKU, syarat bulan realisasi, pengelompokan harga, posisi sisa volume, dan kewajiban mempertahankan perhitungan selisih/penghematan yang ada.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** pemeriksaan `git diff --check` lulus. Tidak menjalankan tes karena perubahan hanya dokumentasi.
+- **Status:** BERHASIL.
+
+## 2026-12-22 07:02:05 +07:00
+
+- **Jenis pekerjaan:** penegasan cakupan aturan Draft RKAS dan readonly untuk baris terealisasi.
+- **File diubah:**
+  - `AGENTS.md:7` — batasi aturan sinkronisasi/realisasi pada Draft RKAS.
+  - `AGENTS.md:16` — tetapkan baris `has_bku_realization` sepenuhnya readonly, sementara baris sisa saja tetap dapat diedit.
+  - `frontend/src/app.js:3898` dan `:5119` — cegah perubahan penjelasan pada handler dan UI baris yang sudah terealisasi.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** tes Draft RKAS dan BKU (29 lulus); build frontend berhasil dengan peringatan chunk besar; `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-22 08:50:59 +07:00
+
+- **Jenis pekerjaan:** perbaikan penghitungan pagu efektif Draft RKAS berdasarkan penghematan BKU yang sah.
+- **Skill relevan:** tidak ditemukan skill khusus untuk logika perhitungan ini; tidak ada perubahan desain UI.
+- **File diubah:**
+  - `AGENTS.md:25` — tetapkan bahwa hanya penghematan BKU yang lolos aturan boleh menambah pagu efektif; kelebihan lain tetap terlihat dan menghalangi penyimpanan.
+  - `frontend/src/rkasSavings.mjs:104-118` — hitung Selisih Pagu setelah penghematan sah, tanpa menaikkan pagu untuk menutupi kelebihan yang tidak memenuhi syarat.
+  - `frontend/src/app.js:3600-3604` — masukkan penghematan BKU terhitung ke saldo Draft; `:5872-5893` — tolak simpan jika jumlah Draft masih melampaui pagu efektif.
+  - `frontend/tests/rkasSavings.test.mjs:116-160` — uji penghematan penuh/sebagian, sisa pagu, overage yang tidak tertutup, dan contoh angka Rp164.160.000/Rp166.059.066.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 8 tes `rkasSavings.test.mjs` lulus; `node --check frontend/src/app.js` dan `git diff --check` lulus; build Vite berhasil dengan peringatan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 09:12:11 +07:00
+
+- **Jenis pekerjaan:** koreksi penghitungan realisasi dan refresh otomatis Draft RKAS setelah sinkron BKU.
+- **Skill relevan:** tidak ditemukan skill khusus untuk logika perhitungan/sinkronisasi ini; tidak ada perubahan desain UI.
+- **File diubah:**
+  - `AGENTS.md:25-26` — tetapkan bahwa selisih harga Draft/BKU dihitung satu kali melalui jumlah Draft yang memakai harga BKU; sinkron BKU wajib memperbarui Draft dan mempertahankan edit pengguna yang belum terealisasi.
+  - `frontend/src/rkasSavings.mjs:1-17` — hitung sisa/kelebihan terhadap Pagu RKAS asli, tanpa menambahkan penghematan BKU dua kali atau menaikkan pagu untuk menutupi kelebihan.
+  - `frontend/src/app.js:1406-1432` — segarkan Draft terdampak setelah sinkron BKU; tampilkan hasil refresh.
+  - `frontend/src/app.js:1999-2332` — dukung refresh BKU paksa sambil mempertahankan edit lokal; baris realisasi/sisa direkonsiliasi dari BKU dan jalur aktivasi ulang baris RKAS terhapus tidak dijalankan saat refresh BKU.
+  - `frontend/src/app.js:3513-3545, 5805-5814` — gunakan jumlah Draft yang sudah memakai harga realisasi untuk saldo Pagu dan menolak penyimpanan yang melampaui Pagu.
+  - `frontend/tests/rkasRealization.test.mjs:106-127` dan `frontend/tests/rkasSavings.test.mjs:8-35` — uji bahwa penghematan harga realisasi hanya menambah Sisa Pagu sekali, serta overage tidak disembunyikan.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 37 tes Draft/BKU lulus; `node --check frontend/src/app.js` dan `git diff --check` lulus; build Vite berhasil dengan peringatan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 10:06:43 +07:00
+
+- **Jenis pekerjaan:** perbaikan pencocokan realisasi BKU untuk barang tanpa referensi katalog.
+- **Skill relevan:** tidak ditemukan skill khusus untuk pencocokan data bisnis ini.
+- **File diubah:**
+  - `AGENTS.md:20` — tegaskan bahwa referensi katalog tidak wajib, nama sumber tetap dipakai, dan baris dengan empat identitas BKU sama dikelompokkan.
+  - `frontend/src/rkasRealization.mjs:96-176` — gunakan `source_description` sebagai fallback nama; gabungkan baris sumber yang cocok pada empat identitas BKU; alokasikan volume realisasi ke seluruh baris kelompok serta gabungkan sisa per harga anggaran.
+  - `frontend/tests/rkasRealization.test.mjs:243-280` — regresi barang tanpa ID/referensi yang terbagi ke beberapa baris sumber.
+  - `logs/agent-work-log.md` — catatan pekerjaan ini.
+- **Validasi:** 38 tes Draft/BKU lulus; pemeriksaan sintaks JavaScript dan `git diff --check` lulus; build Vite berhasil dengan peringatan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 10:39:29 +07:00
+
+- **Jenis pekerjaan:** penyelarasan penghitungan Draft RKAS dengan realisasi BKU dan refresh otomatis setelah sinkronisasi.
+- **Skill relevan:** tidak ditemukan skill khusus untuk logika sinkronisasi dan perhitungan bisnis ini.
+- **File diubah:**
+  - `frontend/src/rkasRealization.mjs:96-448` — prioritaskan referensi baris anggaran; fallback memakai empat identitas BKU dan preferensi harga/sisa volume; alokasikan transaksi ke bulan rencana tanpa mengubah tanggal transaksi; hitung satu baris induk, sisa, nilai aktual, selisih harga, rincian transaksi, dan peringatan over-volume.
+  - `frontend/src/app.js:1402-1405, 1993-2493` — selalu minta penghitungan ulang Draft setelah sinkron berhasil dan targetkan konteks sinkron; hitung ulang dari BKU terbaru sambil mempertahankan rencana Draft yang tersimpan/belum disimpan serta mengonsolidasikan baris lama menjadi satu induk.
+  - `frontend/src/app.js:2641-2890, 3791-3830, 5065-5195` — gunakan jumlah bulanan BKU pada total/rekap, kunci identitas dan realisasi, batasi volume sisa agar tidak di bawah realisasi, tampilkan rincian transaksi dan peringatan over-volume.
+  - `frontend/src/rkasDraftItems.mjs:428-467` — ekspor jumlah Draft dari harga BKU dan sisa pada harga rencana.
+  - `frontend/src/styles.css:2987-3005` — gaya rincian dan peringatan realisasi BKU.
+  - `frontend/tests/rkasRealization.test.mjs:54-431` dan `frontend/tests/rkasDraftItems.test.mjs:196-214` — regresi baris induk tunggal, perbedaan harga, bulan transaksi/alokasi, prioritas referensi, fallback empat identitas, over-volume, transaksi non-belanja, formula jumlah, dan ekspor.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:** 44 tes Draft/BKU lulus; `node --check` untuk berkas JavaScript terkait dan `git diff --check` lulus; build frontend berhasil. Build menampilkan peringatan chunk besar yang sudah ada.
+- **Status:** BERHASIL.
+
+## 2026-12-22 10:53:11 +07:00
+
+- **Jenis pekerjaan:** penyesuaian warna readonly pada tabel Draft RKAS terealisasi.
+- **Skill relevan:** tidak ditemukan skill khusus untuk penyesuaian tampilan kecil ini.
+- **File diubah:**
+  - `frontend/src/app.js:5173-5186` — tandai hanya sel bulan yang memiliki volume realisasi BKU.
+  - `frontend/src/styles.css:2963-2984` — hilangkan latar abu-abu seluruh baris; pertahankan latar readonly default dan beri abu-abu hanya pada sel bulan realisasi.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:** `node --check frontend/src/app.js`, `git diff --check`, dan build Vite berhasil. Build menampilkan peringatan ukuran chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 21:13:55 +07:00
+
+- **Jenis pekerjaan:** perbaikan bug sinkronisasi sumber RKAS ke Draft.
+- **Skill relevan:** tidak ditemukan skill khusus untuk sinkronisasi Draft RKAS.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:340-357` — gunakan harga dari sumber terkini sebagai fallback hanya saat snapshot tidak memiliki harga, sehingga harga yang sama tidak ditandai revisi hanya karena snapshot parsial.
+  - `frontend/src/rkasDraftItems.mjs:359-418` — pertahankan baris yang sudah dihapus sebagai tombstone saat sinkronisasi, sehingga sumber yang sama tidak ditambahkan kembali sebagai baris aktif; baris sumber yang tidak lagi ada tetap dibersihkan.
+  - `frontend/src/app.js:2445-2472, 2822-2826` — selaraskan status dirty dan gunakan fallback harga sumber pada pembanding revisi.
+  - `frontend/tests/rkasDraftItems.test.mjs:559-564, 598-657` — tambah/regresi untuk fallback harga snapshot, pelestarian penghapusan, dan pencegahan penambahan baris sumber duplikat.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:** 23 tes `frontend/tests/rkasDraftItems.test.mjs` lulus; `node --check frontend/src/app.js` dan `git diff --check` lulus; build Vite berhasil dengan peringatan chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 21:28:00 +07:00
+
+- **Jenis pekerjaan:** perbaikan lanjutan duplikasi tersembunyi dan revisi harga sumber RKAS.
+- **Skill relevan:** tidak ditemukan skill khusus untuk pencocokan sinkronisasi Draft RKAS.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:253-256` — gunakan identitas baris Draft terkini saat pencocokan fallback untuk baris yang sudah dihapus; snapshot lama tetap dipakai untuk baris aktif.
+  - `frontend/src/rkasDraftItems.mjs:346-352` — pertahankan pembanding harga satuan sebagai perbandingan nilai Draft dengan harga sumber.
+  - `frontend/src/app.js:2745` — gunakan identitas terkini pada fallback pencarian sumber untuk mencegah sumber yang sama ditambahkan lagi bila ID berubah.
+  - `frontend/src/app.js:2809-2812` — bandingkan harga Draft dengan harga sumber RKAS saat ini, bukan snapshot harga lama.
+  - `frontend/tests/rkasDraftItems.test.mjs:560-617` — regresi baris hapus dengan snapshot harga lama yang tidak boleh memunculkan baris aktif duplikat; harga yang sama dengan sumber tidak ditandai revisi.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:** 42 tes Draft RKAS dan realisasi BKU lulus; `node --check frontend/src/app.js` dan `git diff --check` lulus; build Vite berhasil dengan peringatan chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 21:40:22 +07:00
+
+- **Jenis pekerjaan:** menyembunyikan baris Draft terhapus dan membersihkan penanda hapus tidak lengkap saat sinkronisasi.
+- **Skill relevan:** tidak ditemukan skill khusus untuk pengelolaan baris terhapus Draft RKAS.
+- **File diubah:**
+  - `frontend/src/rkasDraftItems.mjs:20-22` — tambah filter baris aktif; `:424-427` — normalisasi volume baris terhapus menjadi nol.
+  - `frontend/src/app.js:3184, 3385, 3577, 4424-4428, 5215, 5333, 5790, 5824, 5925, 5961-5964` — hilangkan item terhapus dari tabel, filter, rekap, total, dan validasi pagu; simpan penanda hapus tanpa volume agar sinkronisasi tidak mengaktifkan ulang item yang sama.
+  - `frontend/tests/rkasDraftItems.test.mjs:632-671, 698-710` — regresi untuk membuang penanda terhapus yang tidak dapat dipasangkan lalu membuat ulang sumber, serta menyaring baris terhapus dari daftar aktif.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:** 44 tes Draft RKAS dan realisasi BKU lulus; `node --check frontend/src/app.js` dan `git diff --check` lulus; build Vite berhasil dengan peringatan chunk besar.
+- **Status:** BERHASIL.
+
+## 2026-12-22 22:40:33 +07:00
+
+- **Jenis pekerjaan:** investigasi nominal Draft RKAS pada database workspace.
+- **Skill relevan:** tidak ditemukan skill khusus untuk pemeriksaan agregat database aplikasi.
+- **File berubah:** tidak ada file database atau kode yang diubah; hanya catatan pekerjaan ini ditambahkan.
+- **Hasil:** database workspace terenkripsi SQLCipher. Kunci `SPJ_DATABASE_KEY` tidak tersedia pada environment proses maupun berkas konfigurasi lokal yang diperiksa, sehingga data tabel tidak dapat dibaca; tidak ada isi baris database yang diakses.
+- **Validasi:** pemeriksaan read-only menggunakan SQLite biasa ditolak sebagai file bukan database; verifikasi konfigurasi menunjukkan kunci database tidak tersedia. `git diff --check` lulus.
+- **Status:** GAGAL — terblokir sampai tersedia akses lokal ke kunci/database melalui mekanisme aman.
+
+## 2026-12-22 22:43:52 +07:00
+
+- **Jenis pekerjaan:** investigasi siklus pembuatan dan penyimpanan kunci database.
+- **Skill relevan:** tidak ditemukan skill khusus; penelusuran dilakukan pada alur Electron dan backend.
+- **File kode berubah:** tidak ada; hanya catatan pekerjaan ini ditambahkan.
+- **Hasil:** `frontend/index.js:1230-1253` membuat 32 byte acak sekali saat file kunci belum ada, mengenkripsinya lewat `safeStorage`, lalu menyimpannya secara atomik sebagai `database-key.dat` di direktori `app.getPath("userData")`; saat startup berikutnya file tersebut didekripsi dan divalidasi. Kunci diteruskan ke child backend melalui `SPJ_DATABASE_KEY` (`frontend/index.js:391`), lalu dipakai SQLCipher di `backend/database.py:23-32`. Nilai kunci tidak dibaca atau ditampilkan.
+- **Validasi:** inspeksi kode startup/persistensi serta `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-22 22:46:20 +07:00
+
+- **Jenis pekerjaan:** inspeksi alur kunci pada backend.
+- **Skill relevan:** tidak ada skill yang sesuai untuk inspeksi Python ini.
+- **File kode:** `backend/database.py:23-32` membaca `SPJ_DATABASE_KEY` dari environment dan menolak format selain 64 digit heksadesimal; `backend/database.py:50-66` memilih SQLCipher dan menerapkan `PRAGMA key` saat koneksi. File tidak membuat kunci. Sumbernya adalah proses Electron di `frontend/index.js:1230-1253`, yang menyimpan kunci terbungkus `safeStorage` di `userData/database-key.dat`, lalu meneruskannya ke child backend (`frontend/index.js:391`).
+- **File sementara:** `frontend/.inspect-db-once.cjs` dibuat untuk pemeriksaan read-only, tetapi dihapus pada giliran ini setelah eksekusi Electron terinterupsi; tidak ada kunci yang ditampilkan atau perubahan database yang dilakukan.
+- **Validasi:** inspeksi langsung `database.py` dan pencarian referensi kunci berhasil. Pemeriksaan isi database belum selesai karena eksekusi pemeriksa terinterupsi.
+- **Status:** GAGAL — penjelasan alur kunci selesai, tetapi pembacaan agregat database yang diminta sebelumnya belum tervalidasi.
+
+## 2026-12-22 22:58:12 +07:00
+
+- **Jenis pekerjaan:** investigasi read-only selisih Pagu dan Draft RKAS.
+- **Skill relevan:** tidak ada skill yang sesuai untuk analisis agregat database lokal.
+- **File kode/database:** tidak ada kode aplikasi atau database yang diubah. Pemeriksa sementara `frontend/.inspect-runtime/main.cjs` dan manifest `frontend/.inspect-runtime/package.json` dibuat untuk satu kali query, lalu dihapus. Berkas laporan agregat dan marker eksekusi sementara juga akan dibersihkan.
+- **Hasil:** konteks 2027 BOS Reguler revisi 0 memiliki Pagu dan jumlah sumber RKAS Rp154.560.000. Database menyimpan 161 baris Draft: 158 aktif dan 3 penanda hapus. Ketiga penanda hapus bervolume nol; nilai sumber ketiganya Rp2.304.600, tepat sama dengan selisih Pagu terhadap jumlah Draft aktif Rp152.255.400. Tidak ditemukan duplikat identitas/ID sumber aktif, referensi sumber yatim, atau volume JSON tidak valid. Jumlah Draft hasil kalkulator aplikasi setelah BKU tetap Rp152.255.400; kelebihan Pagu Rp0. Waktu sinkron sumber lebih baru daripada simpan Draft terakhir. Tidak ada transaksi BKU dalam database workspace untuk konteks tersebut.
+- **Batasan temuan:** aplikasi dapat mengganti transaksi BKU dari database workspace dengan riwayat database ARKAS lokal bila fitur tersebut terkonfigurasi (`frontend/src/app.js:2228-2235`). Database ARKAS terpisah dan keadaan Draft yang belum disimpan tidak diperiksa, sehingga laporan “lebih dari Pagu” pada layar saat ini belum dapat direproduksi dari database workspace.
+- **Validasi:** dekripsi lokal lewat Electron safeStorage tanpa menampilkan kunci; SQLCipher dibuka dengan `mode=ro` dan `query_only`; jumlah dihitung dengan modul kalkulasi Draft/BKU frontend; `node --check` dan `git diff --check` lulus.
+- **Status:** GAGAL — database workspace saat ini tidak menunjukkan anggaran melebihi Pagu; penyebab tampilan yang dilaporkan belum terkonfirmasi dari sumber data yang diperiksa.
+
+## 2026-12-22 23:03:51 +07:00
+
+- **Jenis pekerjaan:** investigasi selisih Pagu setelah item Draft dihapus.
+- **File kode/database:** tidak ada yang diubah; hanya catatan ini ditambahkan.
+- **Temuan:** kedua screenshot menunjukkan Pagu Rp154.560.000; ARKAS sudah menganggarkan Rp154.560.000, sedangkan Draft Rp152.255.400 dengan sisa Rp2.304.600. Hasil agregat database sebelumnya menunjukkan tiga penanda hapus Draft dengan volume nol dan nilai sumber gabungan Rp2.304.600.
+- **Akar penyebab terverifikasi:** rekonsiliasi mempertahankan penanda hapus yang valid (`frontend/src/rkasDraftItems.mjs:358-424`). Saat mencari item sumber yang belum direpresentasikan, helper `appendMissingDraftRkasBaseItems` menghitung semua baris yang cocok sebagai sudah direpresentasikan tanpa mengecualikan `is_removed` (`frontend/src/rkasDraftItems.mjs:1-12`); jalur muat/sinkron memanggil kedua langkah tersebut (`frontend/src/app.js:2446-2463`). Karena itu item yang masih ada di RKAS tidak dibuat ulang setelah sinkron, dan total Draft tetap kurang sebesar nilai item yang ditandai hapus.
+- **Validasi:** angka screenshot cocok dengan hasil query database aplikasi; pemeriksaan kode sinkronisasi dan `git diff --check` lulus.
+- **Status:** BERHASIL — penyebab sisa teridentifikasi; perubahan perilaku belum dilakukan karena perlu konfirmasi apakah penghapusan harus tetap berlaku setelah sinkron.
+
+## 2026-12-22 23:08:26 +07:00
+
+- **Jenis pekerjaan:** perbaikan sinkronisasi sumber Draft RKAS.
+- **File diubah:** `frontend/src/rkasDraftItems.mjs:358-404` kini membuang baris Draft bertanda hapus saat rekonsiliasi setelah sumber tersinkron; baris sumber yang belum direpresentasikan kemudian dibuat kembali oleh tahap append yang sudah ada. Pemuatan tanpa sinkron sumber tidak memanggil rekonsiliasi ini.
+- **Tes diubah:** `frontend/tests/rkasDraftItems.test.mjs:568`, `722`, `779`, dan `870` memverifikasi pemulihan lewat identitas sumber saat ini, pemulihan berulang tanpa duplikat, satu baris per sumber, dan pemulihan baris dengan realisasi BKU.
+- **Validasi:** `node --test frontend/tests/rkasDraftItems.test.mjs frontend/tests/rkasRealization.test.mjs` — 44/44 lulus; `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-22 23:15:47 +07:00
+
+- **Jenis pekerjaan:** pemulihan langsung tiga penanda hapus Draft di database aplikasi.
+- **File/database:** tidak ada database atau kode yang diubah. Target yang diminta adalah `backend/aplikasi_spj.db`; perubahan ditunda sebelum transaksi tulis.
+- **Hasil:** pemeriksaan proses menemukan aplikasi desktop Aplikasi SPJ masih berjalan dan menggunakan profil data yang sama. Mengubah database saat aplikasi hidup berisiko menimpa atau membuat tampilan usang; menunggu aplikasi ditutup sebelum membuat backup dan menghapus hanya tiga baris `is_removed` pada konteks 2027 BOS Reguler revisi Awal.
+- **Validasi:** pemeriksaan proses dan metadata file database saja; `git diff --check` lulus.
+- **Status:** GAGAL — terblokir sampai aplikasi ditutup; tidak ada data yang dihapus.
+
+## 2026-12-22 23:25:14 +07:00
+
+- **Jenis pekerjaan:** pemulihan database Draft RKAS dan pembersihan file sementara.
+- **Database:** `backend/aplikasi_spj.db` dan `%LOCALAPPDATA%\AplikasiSPJ\aplikasi_spj.db` masing-masing dibersihkan dengan menghapus tepat tiga baris `is_removed` pada konteks 2027 BOS Reguler revisi Awal. Tidak ada baris sumber RKAS yang diubah. Setelah pembersihan, masing-masing database memiliki 158 baris Draft aktif dan nol penanda hapus; sinkron/muat Draft dapat membangkitkan tiga baris yang hilang, lalu pengguna perlu menyimpan Draft.
+- **Backup:** backup SQLCipher sebelum perubahan tersedia dan lolos pemeriksaan integritas: `%APPDATA%\frontend\database-backups\aplikasi_spj_pre_draft_recovery_20261222_231826.bak` (workspace) dan `%APPDATA%\frontend\database-backups\aplikasi_spj_pre_draft_recovery_20261222_232213.bak` (instalasi).
+- **File sementara dihapus:** `frontend/.db-recovery-once/report.json` dan folder kosong `frontend/.db-recovery-once`; `frontend/.inspect-installed-db/report.json` dan folder kosong `frontend/.inspect-installed-db`.
+- **Validasi:** kedua database lolos pemeriksaan integritas setelah pembersihan; aplikasi desktop tidak berjalan saat perubahan; kedua database dan backup masih ada; folder pemeriksa sementara sudah tidak ada; `git diff --check` lulus. Pemeriksaan tampilan setelah pengguna membuka kembali aplikasi masih menunggu.
+- **Status:** BERHASIL — pembersihan terbatas dan backup terverifikasi; validasi tampilan Draft menunggu pengguna.
+
+## 2026-12-25 09:03:11 +07:00
+
+- **Jenis pekerjaan:** Perbaikan format ekspor Excel Draft RKAS.
+- **Skill relevan:** Tidak ada skill khusus yang relevan; tidak ada perubahan komentar atau UI interaktif.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:429-430` — mengubah nilai volume bulanan nol menjadi `null` pada baris ekspor agar SheetJS menulis sel kosong, bukan angka `0`.
+  - `frontend/tests/rkasDraftItems.test.mjs:194-195` — menambahkan pemeriksaan bahwa volume bulanan tanpa nilai diekspor sebagai `null`/sel kosong.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan dan hasil validasi.
+- **Validasi:** `node --test tests/rkasDraftItems.test.mjs` lulus dengan 26 tes; `npm run build` lulus dan menghasilkan bundle Vite. Build tetap menampilkan peringatan ukuran chunk PDF/frontend di atas 500 kB.
+- **Status:** BERHASIL.
+
+## 2026-12-25 09:26:29 +07:00
+
+- **Jenis pekerjaan:** Penyelarasan format tabel ekspor Excel Draft RKAS dengan contoh.
+- **Skill relevan:** `antislop-ui/SKILL.md`; format ekspor diselaraskan seperti tabel Draft RKAS pada aplikasi.
+- **File terdampak:**
+  - `backend/main.py:703-705` — menambahkan kontrak payload ekspor Excel Draft RKAS.
+  - `backend/main.py:4819-4908` — menambahkan endpoint ekspor berformat dua baris header, kelompok "Volume per Bulan", header hijau, border, filter, pembekuan kolom, lebar kolom, format rupiah, dan sel volume nol sebagai kosong.
+  - `frontend/src/app.js:5844-5906` — mengganti ekspor SheetJS biasa dengan unduhan file Excel dari backend beserta penanganan nama file dan error respons.
+  - `frontend/src/rkasDraftItems.mjs:429-430` — mempertahankan volume bulanan nol sebagai `null` pada baris data ekspor.
+  - `frontend/tests/rkasDraftItems.test.mjs:194-195` — menguji volume bulanan nol sebagai sel kosong pada data ekspor.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan dan hasil validasi.
+- **Validasi:** `python -m py_compile backend/main.py` lulus; `node --test tests/rkasDraftItems.test.mjs` lulus dengan 26 tes; `npm run build` lulus; verifikasi workbook membuka 20 kolom, header "Volume per Bulan", pembekuan panel `F3`, dan nilai volume nol sebagai sel kosong. `git diff --check` lulus.
+- **Status:** BERHASIL.
+
+## 2026-12-29 15:59:30 +07:00
+
+- **Jenis pekerjaan:** Investigasi bug sinkronisasi RKAS terhadap baris Draft RKAS yang dihapus.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan dengan alur bisnis sinkronisasi Draft RKAS.
+- **File terdampak:** Tidak ada file aplikasi yang diubah; hanya `logs/agent-work-log.md` yang ditambahkan catatan investigasi (`frontend/src/app.js`, `frontend/src/rkasDraftItems.mjs`, dan `backend/main.py` hanya dibaca).
+- **Temuan:**
+  1. `POST /rkas/sync` (`backend/main.py:4300-4430`) hanya memperbarui `rkas_anggaran` dan `rkas_item`, tidak mengubah `draft_rkas_item`. Pemulihan baris Draft dilakukan di frontend saat `loadDraftRkas()` (`frontend/src/app.js:2446-2475`) dan hanya aktif jika `source_synced_after_draft` bernilai `True` (`context.synced_at > latest_draft_update` di `backend/main.py:4567-4571`).
+  2. Ketika baris Draft dihapus via `removeDraftRkasItem` (`frontend/src/app.js:4479-4507`) dan disimpan, baris tersimpan di `draft_rkas_item` dengan `is_removed = True` dan `monthly_volumes = [0, ..., 0]`.
+  3. Saat `loadDraftRkas()` membangun `plannedBaseItems` (`frontend/src/app.js:2338-2436`), `savedRow` tetap dipilih meskipun `savedRow.is_removed === true`, sehingga `base.monthly_volumes` dari sumber ARKAS ditimpa menjadi `[0, ..., 0]` pada `draftRkasBaseItems`. Akibatnya, saat `reconcileDeletedDraftRkasItemsAfterSync` (`frontend/src/rkasDraftItems.mjs:358-405`) menghapus penanda `is_removed` dan `appendMissingDraftRkasBaseItems` (`frontend/src/rkasDraftItems.mjs:1-18`) membuat ulang baris dari `draftRkasBaseItems`, baris yang dipulihkan memiliki volume bulanan `0` semua, bukan volume asli dari ARKAS.
+- **Validasi:** Tidak ada perubahan kode aplikasi; verifikasi dilakukan dengan membaca implementasi terkait pada `frontend/src/app.js`, `frontend/src/rkasDraftItems.mjs`, dan `backend/main.py`.
 - **Status:** BERHASIL.

@@ -17,44 +17,334 @@ export function appendMissingDraftRkasBaseItems(
   };
 }
 
-export function draftRkasDuplicateKey(item) {
+export function filterActiveDraftRkasItems(items, isRemoved) {
+  return items.filter((item) => !isRemoved(item));
+}
+
+export function draftRkasDuplicateMatches(left, right) {
   const normalize = (value) =>
     String(value ?? "")
       .trim()
       .toLowerCase();
-  const price =
-    item.unit_price === null ||
-    item.unit_price === undefined ||
-    item.unit_price === ""
+  const identityId = (item) =>
+    normalize(
+      item.id_barang ||
+        item.source_snapshot?.id_barang ||
+        item._base_item?.id_barang,
+    );
+  const identityNames = (item) =>
+    [
+      item.source_snapshot?.item_name,
+      item.source_snapshot?.display_item_name,
+      item.source_snapshot?.source_description,
+      item._base_item?.source_description,
+      item.nama_barang,
+    ]
+      .map(normalize)
+      .filter(Boolean);
+  const leftPrice =
+    left.unit_price === null ||
+    left.unit_price === undefined ||
+    left.unit_price === ""
       ? null
-      : Number(item.unit_price);
-  return JSON.stringify([
-    Boolean(item.has_bku_realization),
-    Boolean(item.has_bku_remainder),
-    normalize(item.activity_name),
-    normalize(item.nama_barang_custom) || normalize(item.nama_barang),
-    normalize(item.satuan),
-    price,
-  ]);
+      : Number(left.unit_price);
+  const rightPrice =
+    right.unit_price === null ||
+    right.unit_price === undefined ||
+    right.unit_price === ""
+      ? null
+      : Number(right.unit_price);
+  const sameItemId =
+    identityId(left) !== "" && identityId(left) === identityId(right);
+  const rightNames = identityNames(right);
+  const sameItemName = identityNames(left).some((name) =>
+    rightNames.includes(name),
+  );
+  const leftAccount =
+    left.kode_rekening ||
+    left.source_snapshot?.account_code ||
+    left._base_item?.account_code;
+  const rightAccount =
+    right.kode_rekening ||
+    right.source_snapshot?.account_code ||
+    right._base_item?.account_code;
+  return (
+    Boolean(left.has_bku_realization) === Boolean(right.has_bku_realization) &&
+    Boolean(left.has_bku_remainder) === Boolean(right.has_bku_remainder) &&
+    normalize(left.activity_name) !== "" &&
+    normalize(left.activity_name) === normalize(right.activity_name) &&
+    normalize(leftAccount) !== "" &&
+    normalize(leftAccount) === normalize(rightAccount) &&
+    (sameItemId || sameItemName) &&
+    normalize(left.satuan) !== "" &&
+    normalize(left.satuan) === normalize(right.satuan) &&
+    leftPrice !== null &&
+    rightPrice !== null &&
+    Number.isFinite(leftPrice) &&
+    leftPrice === rightPrice
+  );
+}
+
+export function draftRkasArkasName(item) {
+  const sourceName = String(item?._base_item?.source_description ?? "").trim();
+  return sourceName || String(item?.nama_barang ?? "").trim();
+}
+
+export function draftRkasSearchText(item) {
+  return [
+    item.activity_name,
+    item.explanation,
+    item.kode_rekening,
+    item.nama_barang,
+    draftRkasArkasName(item),
+    item.nama_barang_custom,
+    item.id_barang,
+    item.satuan,
+  ]
+    .join(" ")
+    .toLocaleLowerCase();
+}
+
+export function draftRkasBarangScopePriority(reference, context) {
+  if (!context) return [0, 0, 0];
+  const sameYear =
+    Number(reference.fiscal_year) === Number(context.fiscal_year);
+  const sameFund =
+    String(reference.source_fund_id || "") ===
+    String(context.source_fund_id || "");
+  const priority = sameYear && sameFund ? 0 : sameYear ? 1 : sameFund ? 2 : 3;
+  const yearDistance = Math.abs(
+    Number(reference.fiscal_year) - Number(context.fiscal_year),
+  );
+  return [priority, yearDistance, sameFund ? 0 : 1];
+}
+
+function compareDraftRkasBarangReferences(left, right, context) {
+  const leftPriority = draftRkasBarangScopePriority(left, context);
+  const rightPriority = draftRkasBarangScopePriority(right, context);
+  for (let index = 0; index < leftPriority.length; index += 1) {
+    if (leftPriority[index] !== rightPriority[index]) {
+      return leftPriority[index] - rightPriority[index];
+    }
+  }
+  return String(left.nama_barang || "").localeCompare(
+    String(right.nama_barang || ""),
+    "id",
+  );
+}
+
+export function sortDraftRkasBarangReferences(references, context) {
+  return [...references].sort((left, right) =>
+    compareDraftRkasBarangReferences(left, right, context),
+  );
+}
+
+export function replaceDraftRkasReferenceScope(
+  references,
+  replacements,
+  context,
+) {
+  const fiscalYear = Number(context.fiscal_year);
+  const sourceFundId = String(context.source_fund_id || "");
+  return [
+    ...references.filter(
+      (reference) =>
+        Number(reference.fiscal_year) !== fiscalYear ||
+        String(reference.source_fund_id || "") !== sourceFundId,
+    ),
+    ...replacements,
+  ];
+}
+
+export function filterDraftRkasReferencesForContext(references, context) {
+  if (!context) return [];
+  return references.filter(
+    (reference) =>
+      Number(reference.fiscal_year) === Number(context.fiscal_year) &&
+      String(reference.source_fund_id || "") ===
+        String(context.source_fund_id || ""),
+  );
+}
+
+export function findDraftRkasReferenceForBaseItem(
+  baseItem,
+  references,
+  context,
+) {
+  if (!baseItem) return null;
+  const normalize = (value) =>
+    String(value ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  const accountCode = normalize(baseItem.account_code);
+  const itemId = normalize(baseItem.id_barang);
+  if (!itemId) return null;
+  const scopedReferences = context
+    ? references.filter(
+        (reference) =>
+          Number(reference.fiscal_year) === Number(context.fiscal_year) &&
+          String(reference.source_fund_id || "") ===
+            String(context.source_fund_id || ""),
+      )
+    : references;
+
+  let best = null;
+  for (const reference of scopedReferences) {
+    if (
+      normalize(reference.id_barang) !== itemId ||
+      (accountCode && normalize(reference.kode_rekening) !== accountCode)
+    ) {
+      continue;
+    }
+    if (
+      !best ||
+      compareDraftRkasBarangReferences(reference, best, context) < 0
+    ) {
+      best = reference;
+    }
+  }
+  return best;
 }
 
 export function hasDraftRkasDuplicate(items, candidate, isRemoved) {
-  const key = draftRkasDuplicateKey(candidate);
   return items.some(
     (item) =>
-      item.master_barang_arkas_id != null &&
+      (item.master_barang_arkas_id != null ||
+        item.source_item_id ||
+        item.source_snapshot) &&
       !isRemoved(item) &&
-      draftRkasDuplicateKey(item) === key,
+      draftRkasDuplicateMatches(item, candidate),
   );
 }
 
-export function findDraftRkasBaseItemBySourceId(item, baseItems) {
+export function findDraftRkasBaseItemBySourceId(
+  item,
+  baseItems,
+  getBaseIdentity,
+) {
   const sourceItemId = String(item?.source_item_id ?? "").trim();
   if (!sourceItemId) return null;
   const matches = baseItems.filter(
-    (base) => String(base.item_id ?? "").trim() === sourceItemId,
+    (base) =>
+      String(base.item_id ?? "").trim() === sourceItemId &&
+      draftRkasSyncIdentityMatches(
+        item.source_snapshot || item,
+        getBaseIdentity(base),
+      ),
   );
   return matches.length === 1 ? matches[0] : null;
+}
+
+export function draftRkasSourceIdentity(
+  baseItem,
+  displayItemName,
+  referenceId = null,
+) {
+  return {
+    activity_name: baseItem?.activity_name || "",
+    account_code: baseItem?.account_code || "",
+    id_barang: baseItem?.id_barang || "",
+    item_name: baseItem?.source_description || "",
+    display_item_name:
+      displayItemName || baseItem?.source_description || "",
+    reference_id: referenceId,
+    unit: baseItem?.unit || "",
+    unit_price: baseItem?.unit_price,
+  };
+}
+
+export function draftRkasIdentityForMatching(item) {
+  return item?._removed || item?.is_removed
+    ? item
+    : item?.source_snapshot || item;
+}
+
+export function draftRkasSyncIdentityMatches(left, right) {
+  const normalize = (value) =>
+    String(value ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  const normalizePrice = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const price = Number(value);
+    return Number.isFinite(price) ? price : null;
+  };
+  const leftPrice = normalizePrice(left?.unit_price);
+  const rightPrice = normalizePrice(right?.unit_price);
+  const sameItemId =
+    normalize(left?.id_barang) !== "" &&
+    normalize(left?.id_barang) === normalize(right?.id_barang);
+  const leftNames = [
+    left?.item_name,
+    left?.display_item_name,
+    left?.nama_barang,
+    left?.source_description,
+  ]
+    .map(normalize)
+    .filter(Boolean);
+  const rightNames = [
+    right?.item_name,
+    right?.display_item_name,
+    right?.nama_barang,
+    right?.source_description,
+  ]
+    .map(normalize)
+    .filter(Boolean);
+  const sameItemName = leftNames.some((name) => rightNames.includes(name));
+  return (
+    normalize(left?.activity_name) !== "" &&
+    normalize(left?.activity_name) === normalize(right?.activity_name) &&
+    normalize(left?.account_code || left?.kode_rekening) !== "" &&
+    normalize(left?.account_code || left?.kode_rekening) ===
+      normalize(right?.account_code || right?.kode_rekening) &&
+    (sameItemId || sameItemName) &&
+    normalize(left?.unit || left?.satuan) !== "" &&
+    normalize(left?.unit || left?.satuan) ===
+      normalize(right?.unit || right?.satuan) &&
+    leftPrice !== null &&
+    rightPrice !== null &&
+    leftPrice === rightPrice
+  );
+}
+
+export function draftRkasBkuIdentityMatches(left, right) {
+  const normalize = (value) =>
+    String(value ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  const sameItemId =
+    normalize(left?.id_barang) !== "" &&
+    normalize(left?.id_barang) === normalize(right?.id_barang);
+  const leftNames = [
+    left?.item_name,
+    left?.display_item_name,
+    left?.nama_barang,
+    left?.source_description,
+  ]
+    .map(normalize)
+    .filter(Boolean);
+  const rightNames = [
+    right?.item_name,
+    right?.display_item_name,
+    right?.nama_barang,
+    right?.source_description,
+  ]
+    .map(normalize)
+    .filter(Boolean);
+  return (
+    normalize(left?.activity_name) !== "" &&
+    normalize(left?.activity_name) === normalize(right?.activity_name) &&
+    normalize(left?.account_code || left?.kode_rekening) !== "" &&
+    normalize(left?.account_code || left?.kode_rekening) ===
+      normalize(right?.account_code || right?.kode_rekening) &&
+    (sameItemId || leftNames.some((name) => rightNames.includes(name))) &&
+    normalize(left?.unit || left?.satuan) !== "" &&
+    normalize(left?.unit || left?.satuan) ===
+      normalize(right?.unit || right?.satuan)
+  );
 }
 
 export function hasDraftRkasPriceChange(draftPrice, sourcePrice) {
@@ -65,19 +355,7 @@ export function hasDraftRkasPriceChange(draftPrice, sourcePrice) {
   return normalize(draftPrice) !== normalize(sourcePrice);
 }
 
-export function clearLegacyDraftRkasSourceExplanation(
-  explanation,
-  sourceDescription,
-) {
-  const savedExplanation = String(explanation ?? "");
-  const sourceText = String(sourceDescription ?? "").trim();
-  return sourceText && savedExplanation.trim() === sourceText
-    ? ""
-    : savedExplanation;
-}
-
 export function reconcileDeletedDraftRkasItemsAfterSync(items, findBaseItem) {
-  let reactivatedCount = 0;
   let removedCount = 0;
   const resolvedItems = items.map((item) => {
     const base = findBaseItem(item);
@@ -115,47 +393,24 @@ export function reconcileDeletedDraftRkasItemsAfterSync(items, findBaseItem) {
   }
   const updatedItems = [];
   for (const resolved of resolvedItems) {
-    const { item, base, wasRemoved } = resolved;
-    if (duplicateActiveRows.has(resolved)) {
+    const { item, wasRemoved } = resolved;
+    if (duplicateActiveRows.has(resolved) || wasRemoved) {
       removedCount += 1;
       continue;
     }
-    if (!wasRemoved) {
-      updatedItems.push(item);
-      continue;
-    }
-    if (!base) {
-      removedCount += 1;
-      continue;
-    }
-    if (base.has_bku_realization || base.has_bku_remainder) {
-      updatedItems.push(item);
-      continue;
-    }
-    if (representedBaseItems.has(base)) {
-      removedCount += 1;
-      continue;
-    }
-
-    representedBaseItems.add(base);
-    reactivatedCount += 1;
-    updatedItems.push({
-      ...item,
-      _base_item: base,
-      _removed: false,
-      is_removed: false,
-      monthly_volumes: [...base.monthly_volumes],
-    });
+    updatedItems.push(item);
   }
 
-  return { items: updatedItems, reactivatedCount, removedCount };
+  return { items: updatedItems, removedCount };
 }
 
 export function buildDraftRkasExcelRows(items, isRemoved) {
   const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
   return items
     .filter((item) =>
-      item?.master_barang_arkas_id &&
+      (item?.master_barang_arkas_id ||
+        item?.source_item_id ||
+        item?._base_item) &&
       !isRemoved(item),
     )
     .map((item) => {
@@ -163,23 +418,34 @@ export function buildDraftRkasExcelRows(items, isRemoved) {
       const volumes = Array.isArray(item.monthly_volumes)
         ? item.monthly_volumes
         : [];
-      const totalVolume = volumes.reduce(
-        (total, volume) => total + (Number(volume) || 0),
-        0,
-      );
       const row = {
         "Nama Kegiatan": item.activity_name || "",
         "Penjelasan Kegiatan": item.explanation || "",
         "Kode Rekening": item.kode_rekening || "",
-        "Nama Barang/Jasa sesuai ARKAS": item.nama_barang || "",
+        "Nama Barang/Jasa sesuai ARKAS": draftRkasArkasName(item),
         "Nama Barang/Jasa Custom": item.nama_barang_custom || "",
       };
       months.forEach((month, index) => {
-        row[`Volume ${month}`] = Number(volumes[index]) || 0;
+        const monthlyVolume = Number(volumes[index]) || 0;
+        row[`Volume ${month}`] = monthlyVolume === 0 ? null : monthlyVolume;
       });
+      const realizedVolumes =
+        item._base_item?.bku_realization_monthly_volumes || [];
+      const realizedAmounts =
+        item._base_item?.bku_realization_monthly_amounts || [];
+      const amount = volumes.reduce((total, volume, index) => {
+        const plannedVolume = Number(volume) || 0;
+        const realizedVolume = Number(realizedVolumes[index]) || 0;
+        const realizedAmount = Number(realizedAmounts[index]) || 0;
+        return (
+          total +
+          Math.max(0, plannedVolume - realizedVolume) * unitPrice +
+          realizedAmount
+        );
+      }, 0);
       row.Satuan = item.satuan || "";
       row["Harga Satuan"] = unitPrice;
-      row.Harga = totalVolume * unitPrice;
+      row.Harga = amount;
       return row;
     });
 }

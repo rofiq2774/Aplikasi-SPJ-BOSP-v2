@@ -1,4 +1,5 @@
 import { parseTanggalToDate } from "./dateUtils.mjs";
+import { draftRkasBkuIdentityMatches } from "./rkasDraftItems.mjs";
 
 function normalized(value) {
   return String(value || "")
@@ -35,6 +36,24 @@ function transactionUpdatedAt(transaction) {
   return String(
     transaction.source_updated_at || transaction.arkas_updated_at || "",
   ).trim();
+}
+
+export function enrichBkuActivityNames(transactions, activities) {
+  const activityNames = new Map();
+  for (const activity of activities || []) {
+    const code = normalized(activity.kode_kegiatan);
+    const name = String(activity.nama_kegiatan || "").trim();
+    if (code && name && !activityNames.has(code)) {
+      activityNames.set(code, name);
+    }
+  }
+  return (transactions || []).map((transaction) => ({
+    ...transaction,
+    nama_kegiatan:
+      String(transaction.nama_kegiatan || "").trim() ||
+      activityNames.get(normalized(transaction.kode_kegiatan)) ||
+      "",
+  }));
 }
 
 function deduplicateTransactions(transactions, currentBudgetId) {
@@ -74,66 +93,221 @@ function deduplicateTransactions(transactions, currentBudgetId) {
   });
 }
 
-function matchBaseItem(baseItems, transaction) {
-  const arkasItemId = normalized(transaction.arkas_item_id);
-  if (arkasItemId) {
-    const directMatches = baseItems.filter(
-      (item) => normalized(item.item_id) === arkasItemId,
-    );
-    if (directMatches.length === 1) return directMatches[0];
-    if (directMatches.length > 1) return null;
-  }
-
-  const itemId = normalized(transaction.id_barang);
-  const accountCode = normalized(transaction.kode_rekening);
-  const activityCode = normalized(transaction.kode_kegiatan);
-  if (itemId) {
-    const matches = baseItems.filter((item) => {
-      if (normalized(item.id_barang) !== itemId) return false;
-      const baseAccountCode = normalized(item.account_code);
-      const baseActivityCode = normalized(item.activity_code);
-      return (
-        (!accountCode || !baseAccountCode || accountCode === baseAccountCode) &&
-        (!activityCode || !baseActivityCode || activityCode === baseActivityCode)
-      );
-    });
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) return null;
-  }
-
-  const description = normalized(transaction.uraian);
-  if (!accountCode || !activityCode || !description) return null;
-  const exactMatches = baseItems.filter(
-    (item) =>
-      normalized(item.account_code) === accountCode &&
-      normalized(item.activity_code) === activityCode &&
-      normalized(item.description) === description,
-  );
-  return exactMatches.length === 1 ? exactMatches[0] : null;
+function baseItemIdentity(item) {
+  return {
+    activity_name: item.activity_name,
+    account_code: item.account_code,
+    id_barang: item.id_barang,
+    item_name: item.source_description || item.description || item.nama_barang,
+    unit: item.unit,
+  };
 }
 
-function remainingBudgetVolumes(item, priceGroups) {
-  const remaining = (item.monthly_volumes || Array(12).fill(0)).map(numeric);
-  for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
-    let realizedVolume = [...priceGroups.values()].reduce(
-      (total, realization) =>
-        total + (realization.monthlyVolumes[monthIndex] || 0),
-      0,
-    );
-    for (
-      let budgetMonthIndex = monthIndex;
-      budgetMonthIndex >= 0 && realizedVolume > 0;
-      budgetMonthIndex -= 1
-    ) {
-      const appliedVolume = Math.min(
-        remaining[budgetMonthIndex],
-        realizedVolume,
-      );
-      remaining[budgetMonthIndex] -= appliedVolume;
-      realizedVolume -= appliedVolume;
-    }
+function transactionBudgetMonth(transaction) {
+  for (const field of ["budget_month", "rkas_month", "bulan_rencana"]) {
+    const month = Number(transaction[field]);
+    if (Number.isInteger(month) && month >= 1 && month <= 12) return month - 1;
   }
-  return remaining;
+  return null;
+}
+
+function eligibleBudgetMonths(item, transactionMonth, referenceMonth) {
+  const plannedVolumes = item.monthly_volumes || [];
+  if (referenceMonth !== null) {
+    return referenceMonth <= transactionMonth &&
+      numeric(plannedVolumes[referenceMonth]) > 0
+      ? [referenceMonth]
+      : [];
+  }
+  const months = [];
+  for (let month = transactionMonth; month >= 0; month -= 1) {
+    if (numeric(plannedVolumes[month]) > 0) months.push(month);
+  }
+  return months;
+}
+
+function transactionMatchesBudgetItem(transaction, item) {
+  return draftRkasBkuIdentityMatches(
+    {
+      activity_name: transaction.nama_kegiatan,
+      account_code: transaction.kode_rekening,
+      id_barang: transaction.id_barang,
+      item_name: transaction.nama_barang || transaction.uraian,
+      unit: transaction.satuan,
+    },
+    baseItemIdentity(item),
+  );
+}
+
+function transactionUnitPrice(transaction) {
+  const price = Number(transaction.harga_satuan);
+  if (Number.isFinite(price) && price > 0) return normalizedPrice(price);
+  const amount = Number(transaction.pengeluaran);
+  const volume = numeric(transaction.volume);
+  return volume > 0 && Number.isFinite(amount) && amount > 0
+    ? normalizedPrice(amount / volume)
+    : 0;
+}
+
+function chooseBudgetItem(
+  baseItems,
+  transaction,
+  transactionMonth,
+  referenceMonth,
+  remaining,
+) {
+  const referenceId = normalized(transaction.arkas_item_id);
+  if (referenceId) {
+    const matches = baseItems.filter(
+      (item) => normalized(item.item_id) === referenceId,
+    );
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  const matches = baseItems
+    .filter((item) => transactionMatchesBudgetItem(transaction, item))
+    .sort((left, right) =>
+      normalized(left.item_id).localeCompare(normalized(right.item_id)),
+    );
+  const eligible = matches.filter((item) =>
+    eligibleBudgetMonths(item, transactionMonth, referenceMonth).length,
+  );
+  const hasRemaining = (item) =>
+    eligibleBudgetMonths(item, transactionMonth, referenceMonth).some(
+      (month) => numeric(remaining.get(item)?.[month]) > 0,
+    );
+  const price = transactionUnitPrice(transaction);
+  return (
+    eligible.find(
+      (item) =>
+        normalizedPrice(item.unit_price) === normalizedPrice(price) &&
+        hasRemaining(item),
+    ) ||
+    eligible.find(hasRemaining) ||
+    eligible[0] ||
+    null
+  );
+}
+
+function normalizedPrice(value) {
+  const price = Number(value);
+  return Number.isFinite(price) ? Number(price.toFixed(2)) : 0;
+}
+
+function allocateRealization(item, transaction, transactionMonth, referenceMonth, remaining) {
+  const budgetMonths = eligibleBudgetMonths(
+    item,
+    transactionMonth,
+    referenceMonth,
+  );
+  if (!budgetMonths.length) return null;
+
+  const volume = numeric(transaction.volume);
+  if (volume <= 0) return null;
+  const remainingByMonth = remaining.get(item);
+  let volumeLeft = volume;
+  const allocations = [];
+  for (const month of budgetMonths) {
+    const allocatedVolume = Math.min(
+      numeric(remainingByMonth[month]),
+      volumeLeft,
+    );
+    if (allocatedVolume <= 0) continue;
+    remainingByMonth[month] -= allocatedVolume;
+    volumeLeft -= allocatedVolume;
+    allocations.push({
+      month,
+      volume: allocatedVolume,
+      overVolume: false,
+    });
+    if (volumeLeft <= 0) break;
+  }
+
+  const overVolume = volumeLeft > 0;
+  if (overVolume) {
+    allocations.push({
+      month: budgetMonths[budgetMonths.length - 1],
+      volume: volumeLeft,
+      overVolume: true,
+    });
+  }
+
+  const reportedAmount =
+    transaction.pengeluaran === null ||
+    transaction.pengeluaran === undefined ||
+    transaction.pengeluaran === ""
+      ? null
+      : Number(transaction.pengeluaran);
+  const reportedPrice =
+    transaction.harga_satuan === null ||
+    transaction.harga_satuan === undefined ||
+    transaction.harga_satuan === ""
+      ? null
+      : Number(transaction.harga_satuan);
+  const amount =
+    reportedAmount !== null &&
+    Number.isFinite(reportedAmount) &&
+    reportedAmount > 0
+      ? reportedAmount
+      : volume * (Number.isFinite(reportedPrice) ? reportedPrice : 0);
+  const unitPrice = normalizedPrice(
+    Number.isFinite(reportedPrice) && reportedPrice > 0
+      ? reportedPrice
+      : amount / volume,
+  );
+  let amountLeft = amount;
+  const realizationAllocations = allocations.map((allocation, index) => {
+    const allocationAmount =
+      index === allocations.length - 1
+        ? amountLeft
+        : amount * (allocation.volume / volume);
+    amountLeft -= allocationAmount;
+    return {
+      budget_month: allocation.month + 1,
+      volume: allocation.volume,
+      amount: allocationAmount,
+      over_volume: allocation.overVolume,
+    };
+  });
+
+  return {
+    volume,
+    amount,
+    unitPrice,
+    overVolume,
+    allocations: realizationAllocations,
+    detail: {
+      no_bukti: String(transaction.no_bukti || ""),
+      tanggal: String(transaction.tanggal || ""),
+      transaction_month: transactionMonth + 1,
+      volume,
+      unit_price: unitPrice,
+      amount,
+      allocations: realizationAllocations,
+    },
+  };
+}
+
+export function calculateRkasDraftMonthAmount(item, monthIndex) {
+  const volume = numeric(item?.monthly_volumes?.[monthIndex]);
+  const unitPrice = numeric(item?.unit_price);
+  const base = item?._base_item || item;
+  if (!Array.isArray(base?.bku_realization_monthly_volumes)) {
+    return volume * unitPrice;
+  }
+  const realizedVolume = numeric(
+    base.bku_realization_monthly_volumes[monthIndex],
+  );
+  const realizedAmount = numeric(
+    base.bku_realization_monthly_amounts?.[monthIndex],
+  );
+  return Math.max(0, volume - realizedVolume) * unitPrice + realizedAmount;
+}
+
+export function calculateRkasDraftLineAmount(item) {
+  return Array.from({ length: 12 }, (_, monthIndex) =>
+    calculateRkasDraftMonthAmount(item, monthIndex),
+  ).reduce((total, amount) => total + amount, 0);
 }
 
 export function applyBkuRealizationsToRkasItems(
@@ -146,125 +320,122 @@ export function applyBkuRealizationsToRkasItems(
     monthly_volumes: [...(item.monthly_volumes || Array(12).fill(0))],
     monthly_amounts: [...(item.monthly_amounts || Array(12).fill(0))],
   }));
-  const baseItemBySource = new Map(
-    baseItems.map((item, index) => [item, mappedItems[index]]),
+  const remainingVolumes = new Map(
+    mappedItems.map((item) => [
+      item,
+      item.monthly_volumes.map(numeric),
+    ]),
   );
-  const realizations = new Map();
+  const realizations = new Map(
+    mappedItems.map((item) => [
+      item,
+      {
+        monthlyVolumes: Array(12).fill(0),
+        monthlyAmounts: Array(12).fill(0),
+        details: [],
+        overVolumeMonths: new Set(),
+      },
+    ]),
+  );
 
   const scopedTransactions = (transactions || []).filter(
     (transaction) =>
       Number(transaction.fiscal_year) === Number(fiscalYear) &&
       String(transaction.source_fund_id || "").trim() ===
-        String(sourceFundId || "").trim(),
+        String(sourceFundId || "").trim() &&
+      numeric(transaction.pengeluaran) > 0 &&
+      numeric(transaction.penerimaan) <= 0,
   );
 
-  for (const transaction of deduplicateTransactions(
+  const orderedTransactions = deduplicateTransactions(
     scopedTransactions,
     budgetId,
-  )) {
+  ).sort((left, right) => {
+    const leftDate = parseTanggalToDate(String(left.tanggal || ""));
+    const rightDate = parseTanggalToDate(String(right.tanggal || ""));
+    return (
+      (leftDate?.getTime() || 0) - (rightDate?.getTime() || 0) ||
+      normalized(left.no_bukti).localeCompare(normalized(right.no_bukti))
+    );
+  });
+  for (const transaction of orderedTransactions) {
     const date = parseTanggalToDate(String(transaction.tanggal || ""));
     if (!date || date.getFullYear() !== Number(fiscalYear)) continue;
-
-    const volume = numeric(transaction.volume);
-    if (volume <= 0) continue;
-
-    const baseItem = matchBaseItem(baseItems, transaction);
-    if (!baseItem) continue;
-    const budgetMonths = (baseItem.monthly_volumes || [])
-      .map((budgetVolume, index) =>
-        numeric(budgetVolume) > 0 ? index + 1 : null,
-      )
-      .filter((month) => month !== null);
-    if (!budgetMonths.length || date.getMonth() + 1 < budgetMonths[0]) continue;
-
-    const reportedUnitPrice =
-      transaction.harga_satuan === null ||
-      transaction.harga_satuan === undefined ||
-      transaction.harga_satuan === ""
-        ? null
-        : Number(transaction.harga_satuan);
-    const reportedAmount =
-      transaction.pengeluaran === null ||
-      transaction.pengeluaran === undefined ||
-      transaction.pengeluaran === ""
-        ? null
-        : Number(transaction.pengeluaran);
-    const unitPrice =
-      reportedUnitPrice !== null &&
-      Number.isFinite(reportedUnitPrice) &&
-      (reportedUnitPrice !== 0 || reportedAmount === 0)
-        ? reportedUnitPrice
-        : reportedAmount !== null &&
-            Number.isFinite(reportedAmount) &&
-            reportedAmount !== 0
-          ? reportedAmount / volume
-          : 0;
-    if (unitPrice < 0) continue;
-    const normalizedPrice = Number(unitPrice.toFixed(2));
-    const amount =
-      reportedAmount !== null &&
-      Number.isFinite(reportedAmount) &&
-      (reportedAmount !== 0 || normalizedPrice === 0)
-        ? reportedAmount
-        : volume * normalizedPrice;
-    const monthIndex = date.getMonth();
-    const mappedItem = baseItemBySource.get(baseItem);
-    let priceGroups = realizations.get(mappedItem);
-    if (!priceGroups) {
-      priceGroups = new Map();
-      realizations.set(mappedItem, priceGroups);
+    const transactionMonth = date.getMonth();
+    const referenceMonth = transactionBudgetMonth(transaction);
+    if (
+      referenceMonth !== null &&
+      transactionMonth < referenceMonth
+    ) {
+      continue;
     }
-    let realization = priceGroups.get(normalizedPrice);
-    if (!realization) {
-      realization = {
-        unitPrice: normalizedPrice,
-        monthlyVolumes: Array(12).fill(0),
-        monthlyAmounts: Array(12).fill(0),
-        totalVolume: 0,
-        totalAmount: 0,
-      };
-      priceGroups.set(normalizedPrice, realization);
+    const item = chooseBudgetItem(
+      mappedItems,
+      transaction,
+      transactionMonth,
+      referenceMonth,
+      remainingVolumes,
+    );
+    if (!item) continue;
+    const realization = allocateRealization(
+      item,
+      transaction,
+      transactionMonth,
+      referenceMonth,
+      remainingVolumes,
+    );
+    if (!realization) continue;
+    const itemRealizations = realizations.get(item);
+    itemRealizations.details.push(realization.detail);
+    for (const allocation of realization.allocations) {
+      const monthIndex = allocation.budget_month - 1;
+      itemRealizations.monthlyVolumes[monthIndex] += allocation.volume;
+      itemRealizations.monthlyAmounts[monthIndex] += allocation.amount;
+      if (allocation.over_volume) {
+        itemRealizations.overVolumeMonths.add(monthIndex + 1);
+      }
     }
-    realization.monthlyVolumes[monthIndex] += volume;
-    realization.monthlyAmounts[monthIndex] += amount;
-    realization.totalVolume += volume;
-    realization.totalAmount += amount;
   }
 
-  return mappedItems.flatMap((item) => {
-    const priceGroups = realizations.get(item);
-    if (!priceGroups) return [item];
-    const remainingVolumes = remainingBudgetVolumes(item, priceGroups);
-    const remainingVolume = remainingVolumes.reduce(
+  return mappedItems.map((item) => {
+    const realization = realizations.get(item);
+    const remainderVolumes = remainingVolumes.get(item);
+    const realized = realization.details.length > 0;
+    const annualRealizedVolume = realization.monthlyVolumes.reduce(
       (total, volume) => total + volume,
       0,
     );
-    const remainingItem =
-      remainingVolume > 0
-        ? {
-            ...item,
-            monthly_volumes: remainingVolumes,
-            monthly_amounts: remainingVolumes.map(
-              (volume) => volume * numeric(item.unit_price),
-            ),
-            annual_volume: remainingVolume,
-            annual_amount: remainingVolume * numeric(item.unit_price),
-            has_bku_realization: false,
-            has_bku_remainder: true,
-          }
-        : null;
-    const realizedItems = [...priceGroups.values()]
-      .sort((left, right) => left.unitPrice - right.unitPrice)
-      .map((realization) => ({
-        ...item,
-        monthly_volumes: realization.monthlyVolumes,
-        monthly_amounts: realization.monthlyAmounts,
-        annual_volume: realization.totalVolume,
-        annual_amount: realization.totalAmount,
-        unit_price: realization.unitPrice,
-        has_bku_realization: true,
-        bku_realization_price: realization.unitPrice,
-      }));
-    return remainingItem ? [remainingItem, ...realizedItems] : realizedItems;
+    const annualRealizedAmount = realization.monthlyAmounts.reduce(
+      (total, amount) => total + amount,
+      0,
+    );
+    const monthlyVolumes = remainderVolumes.map(
+      (volume, monthIndex) =>
+        volume + realization.monthlyVolumes[monthIndex],
+    );
+    const monthlyAmounts = monthlyVolumes.map(
+      (_, monthIndex) =>
+        remainderVolumes[monthIndex] * numeric(item.unit_price) +
+        realization.monthlyAmounts[monthIndex],
+    );
+    return {
+      ...item,
+      monthly_volumes: monthlyVolumes,
+      monthly_amounts: monthlyAmounts,
+      annual_volume: monthlyVolumes.reduce((total, volume) => total + volume, 0),
+      annual_amount: monthlyAmounts.reduce((total, amount) => total + amount, 0),
+      bku_realization_monthly_volumes: realization.monthlyVolumes,
+      bku_realization_monthly_amounts: realization.monthlyAmounts,
+      bku_realization_annual_volume: annualRealizedVolume,
+      bku_realization_annual_amount: annualRealizedAmount,
+      bku_realization_price_difference:
+        annualRealizedVolume * numeric(item.unit_price) -
+        annualRealizedAmount,
+      bku_remainder_monthly_volumes: remainderVolumes,
+      bku_realization_details: realization.details,
+      bku_over_volume_months: [...realization.overVolumeMonths],
+      has_bku_realization: realized,
+      has_bku_remainder: remainderVolumes.some((volume) => volume > 0),
+    };
   });
 }

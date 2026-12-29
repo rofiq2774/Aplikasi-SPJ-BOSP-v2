@@ -634,7 +634,10 @@ class MasterBarangArkasItem(BaseModel):
 
 
 class MasterBarangArkasBulkRequest(BaseModel):
-    data: List[MasterBarangArkasItem]
+    data: List[MasterBarangArkasItem] = []
+    fiscal_year: Optional[int] = None
+    source_fund_id: Optional[str] = None
+    replace_scope: bool = False
 
 
 class RekapBelanjaExcelRequest(BaseModel):
@@ -675,8 +678,9 @@ class RkasSyncRequest(BaseModel):
 
 
 class DraftRkasItemRequest(BaseModel):
-    master_barang_arkas_id: int
+    master_barang_arkas_id: Optional[int] = None
     source_item_id: Optional[str] = None
+    source_snapshot: Optional[Dict[str, object]] = None
     is_bku_realized: bool = False
     is_bku_remainder: bool = False
     is_removed: bool = False
@@ -694,6 +698,12 @@ class DraftRkasRequest(BaseModel):
     source_fund_id: str
     budget_id: str
     items: List[DraftRkasItemRequest] = []
+
+
+class DraftRkasExcelRequest(BaseModel):
+    fiscal_year: int
+    budget_name: str = ""
+    rows: List[Dict[str, object]]
 
 
 class DraftRkasBospSubactivityRequest(BaseModel):
@@ -4562,35 +4572,96 @@ async def get_draft_rkas_items(
 
     result = await db.execute(
         select(DraftRkasItem, MasterBarangArkas)
-        .join(
+        .outerjoin(
             MasterBarangArkas,
             DraftRkasItem.master_barang_arkas_id == MasterBarangArkas.id,
         )
         .where(DraftRkasItem.rkas_anggaran_id == context.id)
         .order_by(DraftRkasItem.id)
     )
+    draft_rows = result.all()
+    source_item_ids = {
+        draft.source_item_id
+        for draft, _ in draft_rows
+        if draft.source_item_id
+    }
+    source_items = {}
+    if source_item_ids:
+        source_result = await db.execute(
+            select(RkasItem).where(
+                RkasItem.rkas_anggaran_id == context.id,
+                RkasItem.item_id.in_(source_item_ids),
+            )
+        )
+        for source_item in source_result.scalars().all():
+            source_items.setdefault(source_item.item_id, source_item)
+
+    def serialize_draft_item(draft, reference):
+        source_item = source_items.get(draft.source_item_id or "")
+        source_snapshot = draft.source_snapshot or {}
+        snapshot_reference_matches = (
+            draft.source_snapshot is not None
+            and (
+                "reference_id" not in source_snapshot
+                or draft.master_barang_arkas_id
+                == source_snapshot.get("reference_id")
+            )
+        )
+        if snapshot_reference_matches:
+            id_barang = source_snapshot.get("id_barang", "")
+            account_code = source_snapshot.get("account_code", "")
+            item_name = source_snapshot.get(
+                "display_item_name",
+                source_snapshot.get("item_name", ""),
+            )
+            unit = draft.unit.strip() or source_snapshot.get("unit", "")
+        else:
+            id_barang = (
+                (reference.id_barang if reference else "")
+                or (source_item.id_barang if source_item else "")
+            )
+            account_code = (
+                (reference.kode_rekening if reference else "")
+                or (source_item.account_code if source_item else "")
+            )
+            item_name = (
+                (reference.nama_barang if reference else "")
+                or (
+                    source_item.description.strip()
+                    if source_item and source_item.description
+                    else ""
+                )
+            )
+            unit = (
+                draft.unit.strip()
+                or (reference.satuan if reference else "")
+                or (source_item.unit if source_item else "")
+            )
+
+        return {
+            "master_barang_arkas_id": draft.master_barang_arkas_id,
+            "source_item_id": draft.source_item_id,
+            "source_snapshot": draft.source_snapshot,
+            "id_barang": id_barang,
+            "kode_rekening": account_code,
+            "nama_barang": item_name,
+            "nama_barang_custom": draft.nama_barang_custom,
+            "satuan": unit,
+            "harga_terendah": reference.harga_terendah if reference else None,
+            "harga_tertinggi": reference.harga_tertinggi if reference else None,
+            "activity_code": draft.activity_code,
+            "activity_name": draft.activity_name,
+            "explanation": draft.explanation,
+            "monthly_volumes": draft.monthly_volumes,
+            "unit_price": draft.unit_price,
+            "is_removed": draft.is_removed,
+        }
     return {
         "status": "success",
         "source_synced_after_draft": source_synced_after_draft,
         "data": [
-            {
-                "master_barang_arkas_id": draft.master_barang_arkas_id,
-                "source_item_id": draft.source_item_id,
-                "id_barang": reference.id_barang,
-                "kode_rekening": reference.kode_rekening,
-                "nama_barang": reference.nama_barang,
-                "nama_barang_custom": draft.nama_barang_custom,
-                "satuan": draft.unit.strip() or reference.satuan,
-                "harga_terendah": reference.harga_terendah,
-                "harga_tertinggi": reference.harga_tertinggi,
-                "activity_code": draft.activity_code,
-                "activity_name": draft.activity_name,
-                "explanation": draft.explanation,
-                "monthly_volumes": draft.monthly_volumes,
-                "unit_price": draft.unit_price,
-                "is_removed": draft.is_removed,
-            }
-            for draft, reference in result.all()
+            serialize_draft_item(draft, reference)
+            for draft, reference in draft_rows
         ],
     }
 
@@ -4745,6 +4816,117 @@ async def save_draft_rkas_bosp_rules(
     }
 
 
+@api_router.post("/rkas/draft/export")
+async def export_draft_rkas_excel(request: DraftRkasExcelRequest):
+    months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+    headers = [
+        "Nama Kegiatan",
+        "Penjelasan Kegiatan",
+        "Kode Rekening",
+        "Nama Barang/Jasa sesuai ARKAS",
+        "Nama Barang/Jasa Custom",
+    ]
+    headers.extend([f"Volume {month}" for month in months])
+    headers.extend(["Satuan", "Harga Satuan", "Harga"])
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Draft RKAS"
+    sheet.sheet_view.showGridLines = False
+
+    header_fill = PatternFill("solid", fgColor="70AD47")
+    header_font = Font(bold=True, color="FFFFFF")
+    thin_border = Border(
+        left=Side(style="thin", color="A6A6A6"),
+        right=Side(style="thin", color="A6A6A6"),
+        top=Side(style="thin", color="A6A6A6"),
+        bottom=Side(style="thin", color="A6A6A6"),
+    )
+    header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for column in range(1, 21):
+        sheet.cell(row=1, column=column)
+        sheet.cell(row=2, column=column)
+
+    for column in (1, 2, 3, 4, 5, 18, 19, 20):
+        sheet.merge_cells(
+            start_row=1,
+            start_column=column,
+            end_row=2,
+            end_column=column,
+        )
+
+    sheet.merge_cells(start_row=1, start_column=6, end_row=1, end_column=17)
+    sheet["F1"] = "Volume per Bulan"
+
+    vertical_headers = {
+        1: "Nama Kegiatan",
+        2: "Penjelasan Kegiatan",
+        3: "Kode Rekening",
+        4: "Nama Barang/Jasa sesuai ARKAS",
+        5: "Nama Barang/Jasa Custom",
+        18: "Satuan",
+        19: "Harga Satuan",
+        20: "Harga",
+    }
+    for column, value in vertical_headers.items():
+        sheet.cell(row=1, column=column, value=value)
+
+    for index, month in enumerate(months, start=6):
+        sheet.cell(row=2, column=index, value=month)
+
+    for row in sheet.iter_rows(min_row=1, max_row=2, min_col=1, max_col=20):
+        for cell in row:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = header_alignment
+            cell.border = thin_border
+
+    for row_index, row_data in enumerate(request.rows, start=3):
+        for column_index, header in enumerate(headers, start=1):
+            value = row_data.get(header)
+            if header.startswith("Volume ") and (value is None or value == 0):
+                value = None
+            cell = sheet.cell(row=row_index, column=column_index, value=value)
+            cell.border = thin_border
+            cell.alignment = Alignment(
+                horizontal="center" if 6 <= column_index <= 20 else "left",
+                vertical="top",
+                wrap_text=True,
+            )
+            if header in ("Harga Satuan", "Harga"):
+                cell.number_format = '#,##0;-#,##0;-'
+            elif header.startswith("Volume "):
+                cell.number_format = '#,##0;-#,##0;-'
+
+    widths = [28, 36, 18, 42, 42]
+    widths.extend([10] * 12)
+    widths.extend([14, 16, 18])
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[openpyxl.utils.get_column_letter(index)].width = width
+
+    sheet.row_dimensions[1].height = 28
+    sheet.row_dimensions[2].height = 22
+    sheet.freeze_panes = "F3"
+    sheet.auto_filter.ref = f"A2:T{max(2, 2 + len(request.rows))}"
+
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+
+    budget_name = re.sub(r'[<>:"/\\|?*\x00-\x1F]', "_", request.budget_name or "Anggaran")
+    budget_name = re.sub(r"\s+", "_", budget_name).strip("_")[:80]
+    filename = f"Draft_RKAS_{request.fiscal_year}_{budget_name}.xlsx"
+
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        },
+    )
+
+
 @api_router.put("/rkas/draft/items")
 async def save_draft_rkas_items(
     request: DraftRkasRequest,
@@ -4769,8 +4951,32 @@ async def save_draft_rkas_items(
             detail="Data RKAS belum tersinkron ke database aplikasi.",
         )
 
-    reference_ids = [item.master_barang_arkas_id for item in request.items]
+    reference_ids = [
+        item.master_barang_arkas_id
+        for item in request.items
+        if item.master_barang_arkas_id is not None
+    ]
     for item in request.items:
+        source_snapshot = item.source_snapshot or {}
+        has_source_identity = any(
+            str(source_snapshot.get(key) or "").strip()
+            for key in (
+                "id_barang",
+                "item_name",
+                "display_item_name",
+                "source_description",
+            )
+        )
+        if (
+            item.master_barang_arkas_id is None
+            and not (item.source_item_id or "").strip()
+            and not item.nama_barang_custom.strip()
+            and not has_source_identity
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Baris tanpa referensi wajib memiliki nama manual atau ID sumber ARKAS.",
+            )
         if len(item.monthly_volumes) != 12 or any(
             not math.isfinite(volume) or volume < 0
             for volume in item.monthly_volumes
@@ -4813,8 +5019,11 @@ async def save_draft_rkas_items(
         for item in request.items
         if not item.is_removed
         and item.unit.strip()
-        and item.unit.strip()
-        != str(references[item.master_barang_arkas_id].satuan or "").strip()
+        and (
+            item.master_barang_arkas_id is None
+            or item.unit.strip()
+            != str(references[item.master_barang_arkas_id].satuan or "").strip()
+        )
     }
     if requested_units:
         available_units_result = await db.execute(
@@ -4844,32 +5053,85 @@ async def save_draft_rkas_items(
                 detail="Satuan harus dipilih dari satuan referensi barang yang tersedia.",
             )
 
-    duplicate_keys = set()
+    def normalized_draft_identity(value):
+        return " ".join(str(value or "").strip().casefold().split())
+
+    def draft_duplicate_identity(draft_item, reference):
+        snapshot = draft_item.source_snapshot or {}
+        return {
+            "is_bku_realized": draft_item.is_bku_realized,
+            "is_bku_remainder": draft_item.is_bku_remainder,
+            "activity_name": normalized_draft_identity(draft_item.activity_name),
+            "account_code": normalized_draft_identity(
+                snapshot.get("account_code")
+                or (reference.kode_rekening if reference else "")
+            ),
+            "item_id": normalized_draft_identity(
+                snapshot.get("id_barang")
+                or (reference.id_barang if reference else "")
+            ),
+            "item_names": {
+                normalized_draft_identity(name)
+                for name in (
+                    snapshot.get("item_name"),
+                    snapshot.get("display_item_name"),
+                    snapshot.get("source_description"),
+                    reference.nama_barang if reference else "",
+                )
+                if normalized_draft_identity(name)
+            },
+            "unit": normalized_draft_identity(
+                draft_item.unit or (reference.satuan if reference else "")
+            ),
+            "unit_price": draft_item.unit_price,
+        }
+
+    def draft_duplicate_matches(left, right):
+        same_item = bool(
+            (left["item_id"] and left["item_id"] == right["item_id"])
+            or left["item_names"].intersection(right["item_names"])
+        )
+        return (
+            left["is_bku_realized"] == right["is_bku_realized"]
+            and left["is_bku_remainder"] == right["is_bku_remainder"]
+            and left["activity_name"]
+            and left["activity_name"] == right["activity_name"]
+            and left["account_code"]
+            and left["account_code"] == right["account_code"]
+            and same_item
+            and left["unit"]
+            and left["unit"] == right["unit"]
+            and left["unit_price"] is not None
+            and left["unit_price"] == right["unit_price"]
+        )
+
+    duplicate_identities = []
     for draft_item in request.items:
-        reference = references[draft_item.master_barang_arkas_id]
-        unit = draft_item.unit.strip() or str(reference.satuan or "").strip()
+        reference = (
+            references.get(draft_item.master_barang_arkas_id)
+            if draft_item.master_barang_arkas_id is not None
+            else None
+        )
+        unit = draft_item.unit.strip() or str(
+            reference.satuan if reference else ""
+        ).strip()
         if not draft_item.is_removed:
-            duplicate_key = (
-                draft_item.is_bku_realized,
-                draft_item.is_bku_remainder,
-                draft_item.activity_name.strip().lower(),
-                (
-                    draft_item.nama_barang_custom.strip()
-                    or str(reference.nama_barang or "").strip()
-                ).lower(),
-                unit.lower(),
-                draft_item.unit_price,
-            )
-            if duplicate_key in duplicate_keys:
+            identity = draft_duplicate_identity(draft_item, reference)
+            if any(
+                draft_duplicate_matches(identity, existing)
+                for existing in duplicate_identities
+            ):
                 raise HTTPException(
                     status_code=400,
                     detail=(
-                        "Draft RKAS tidak boleh memiliki baris dengan nama kegiatan, "
-                        "nama barang, satuan, dan harga satuan yang sama."
+                        "Draft RKAS tidak boleh memiliki baris dengan kegiatan, rekening, "
+                        "barang, satuan, dan harga satuan yang sama."
                     ),
                 )
-            duplicate_keys.add(duplicate_key)
+            duplicate_identities.append(identity)
 
+        if reference is None:
+            continue
         lowest = float(reference.harga_terendah or 0)
         highest = float(reference.harga_tertinggi or 0)
         price = draft_item.unit_price
@@ -4907,11 +5169,16 @@ async def save_draft_rkas_items(
                     rkas_anggaran_id=context.id,
                     master_barang_arkas_id=item.master_barang_arkas_id,
                     source_item_id=(item.source_item_id or "").strip() or None,
+                    source_snapshot=item.source_snapshot,
                     activity_code=item.activity_code.strip(),
                     activity_name=item.activity_name.strip(),
                     nama_barang_custom=item.nama_barang_custom.strip(),
                     unit=item.unit.strip()
-                    or str(references[item.master_barang_arkas_id].satuan or "").strip(),
+                    or str(
+                        references[item.master_barang_arkas_id].satuan
+                        if item.master_barang_arkas_id is not None
+                        else ""
+                    ).strip(),
                     explanation=item.explanation.strip(),
                     monthly_volumes=item.monthly_volumes,
                     unit_price=item.unit_price,
@@ -5771,9 +6038,45 @@ async def get_master_barang_arkas(
     db: AsyncSession = Depends(get_db),
     fiscal_year: Optional[str] = None,
     source_fund_id: Optional[str] = None,
+    latest_scope: bool = False,
 ):
     try:
         stmt = select(MasterBarangArkas)
+        scopes = []
+        if latest_scope or not fiscal_year and not source_fund_id:
+            scopes_result = await db.execute(
+                select(
+                    MasterBarangArkas.fiscal_year.label("fiscal_year"),
+                    MasterBarangArkas.source_fund_id.label("source_fund_id"),
+                    func.min(MasterBarangArkas.source_fund_name).label(
+                        "source_fund_name"
+                    ),
+                )
+                .group_by(
+                    MasterBarangArkas.fiscal_year,
+                    MasterBarangArkas.source_fund_id,
+                )
+                .order_by(
+                    MasterBarangArkas.fiscal_year.desc(),
+                    func.min(MasterBarangArkas.source_fund_name),
+                    MasterBarangArkas.source_fund_id,
+                )
+            )
+            scopes = [
+                {
+                    "fiscal_year": row.fiscal_year,
+                    "source_fund_id": row.source_fund_id,
+                    "source_fund_name": row.source_fund_name or "",
+                }
+                for row in scopes_result.all()
+            ]
+            if latest_scope and not fiscal_year and not source_fund_id and scopes:
+                latest = scopes[0]
+                stmt = stmt.where(
+                    MasterBarangArkas.fiscal_year == latest["fiscal_year"],
+                    MasterBarangArkas.source_fund_id
+                    == latest["source_fund_id"],
+                )
         if fiscal_year and fiscal_year not in ("all", "unspecified"):
             try:
                 stmt = stmt.where(MasterBarangArkas.fiscal_year == int(fiscal_year))
@@ -5795,6 +6098,7 @@ async def get_master_barang_arkas(
         result = await db.execute(stmt)
         return {
             "status": "success",
+            "scopes": scopes,
             "data": [
                 {
                     "id": item.id,
@@ -5826,23 +6130,45 @@ async def sync_master_barang_arkas(
     request: MasterBarangArkasBulkRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    if not request.data:
+    if not request.data and not (
+        request.replace_scope
+        and request.fiscal_year is not None
+        and str(request.source_fund_id or "").strip()
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Tidak ada referensi barang ARKAS untuk disinkronkan.",
+            detail="Cakupan tahun dan sumber dana wajib disertakan untuk sinkronisasi kosong.",
         )
 
-    scope_keys = {
-        (item.fiscal_year, item.source_fund_id.strip())
-        for item in request.data
-    }
-    if len(scope_keys) != 1 or any(not source_fund_id for _, source_fund_id in scope_keys):
-        raise HTTPException(
-            status_code=400,
-            detail="Sinkron referensi barang harus berisi satu tahun dan satu sumber dana.",
-        )
+    if request.data:
+        scope_keys = {
+            (item.fiscal_year, item.source_fund_id.strip())
+            for item in request.data
+        }
+        if (
+            len(scope_keys) != 1
+            or any(not source_fund_id for _, source_fund_id in scope_keys)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Sinkron referensi barang harus berisi satu tahun dan satu sumber dana.",
+            )
+        fiscal_year, source_fund_id = next(iter(scope_keys))
+        if (
+            request.fiscal_year is not None
+            and request.fiscal_year != fiscal_year
+        ) or (
+            request.source_fund_id is not None
+            and request.source_fund_id.strip() != source_fund_id
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Cakupan sinkron tidak sesuai dengan data referensi.",
+            )
+    else:
+        fiscal_year = request.fiscal_year
+        source_fund_id = request.source_fund_id.strip()
 
-    fiscal_year, source_fund_id = next(iter(scope_keys))
     incoming = {}
     for item in request.data:
         item_id = item.id_barang.strip()
@@ -5851,7 +6177,7 @@ async def sync_master_barang_arkas(
             continue
         account_code = item.kode_rekening.strip()
         incoming[(account_code, item_id)] = item
-    if not incoming:
+    if not incoming and not request.replace_scope:
         raise HTTPException(
             status_code=400,
             detail="Tidak ada referensi barang ARKAS yang valid untuk disinkronkan.",
@@ -5869,6 +6195,11 @@ async def sync_master_barang_arkas(
             for item in result.scalars().all()
         }
         created_count = updated_count = unchanged_count = 0
+        stale_items = [
+            item
+            for key, item in existing.items()
+            if request.replace_scope and key not in incoming
+        ]
         rows_to_write = []
         now = datetime.utcnow()
         for (account_code, item_id), imported in incoming.items():
@@ -5924,12 +6255,40 @@ async def sync_master_barang_arkas(
                 },
             )
             await db.execute(statement, rows_to_write)
+        if stale_items:
+            stale_by_id = {item.id: item for item in stale_items}
+            draft_result = await db.execute(
+                select(DraftRkasItem).where(
+                    DraftRkasItem.master_barang_arkas_id.in_(stale_by_id)
+                )
+            )
+            for draft_item in draft_result.scalars().all():
+                reference = stale_by_id[draft_item.master_barang_arkas_id]
+                source_snapshot = dict(draft_item.source_snapshot or {})
+                for key, value in (
+                    ("id_barang", reference.id_barang),
+                    ("account_code", reference.kode_rekening),
+                    ("display_item_name", reference.nama_barang),
+                    ("unit", draft_item.unit.strip() or reference.satuan),
+                ):
+                    if not str(source_snapshot.get(key) or "").strip():
+                        source_snapshot[key] = value
+                source_snapshot["reference_id"] = None
+                draft_item.source_snapshot = source_snapshot
+                draft_item.master_barang_arkas_id = None
+            await db.flush()
+            await db.execute(
+                delete(MasterBarangArkas).where(
+                    MasterBarangArkas.id.in_(stale_by_id)
+                )
+            )
         await db.commit()
         return {
             "status": "success",
             "created_count": created_count,
             "updated_count": updated_count,
             "unchanged_count": unchanged_count,
+            "deleted_count": len(stale_items),
             "total": len(incoming),
             "fiscal_year": fiscal_year,
             "source_fund_id": source_fund_id,

@@ -2875,6 +2875,361 @@ def test_rkas_sync_preserves_arkas_active_revision_state(spj_client):
     }
 
 
+def test_draft_rkas_saves_rows_without_an_item_reference(spj_client):
+    synced_rkas = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOSP Reguler",
+                    "budget_id": "budget-2026-no-reference",
+                    "items": [
+                        {
+                            "item_id": "rkas-item-no-reference",
+                            "id_barang": "",
+                            "activity_code": "02.02.01",
+                            "activity_name": "Kegiatan tanpa referensi",
+                            "account_code": "5.1.02.01",
+                            "description": "Nama resmi dari ARKAS",
+                            "month": 1,
+                            "volume": 2,
+                            "unit": "unit",
+                            "unit_price": 1000,
+                            "amount": 2000,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert synced_rkas.status_code == 200, synced_rkas.text
+
+    scope = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-2026-no-reference",
+    }
+    saved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **scope,
+            "items": [
+                {
+                    "source_item_id": "rkas-item-no-reference",
+                    "source_snapshot": {
+                        "activity_name": "Kegiatan tanpa referensi",
+                        "account_code": "5.1.02.01",
+                        "id_barang": "",
+                        "item_name": "Nama resmi dari ARKAS",
+                        "display_item_name": "Nama resmi dari ARKAS",
+                        "reference_id": None,
+                        "unit": "unit",
+                        "unit_price": 1000,
+                    },
+                    "activity_name": "Kegiatan tanpa referensi",
+                    "nama_barang_custom": "Nama manual",
+                    "explanation": "Penjelasan yang diubah pengguna",
+                    "unit": "unit",
+                    "monthly_volumes": [2] + [0] * 11,
+                    "unit_price": 1000,
+                }
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    loaded = spj_client.get("/api/rkas/draft/items", params=scope)
+    assert loaded.status_code == 200, loaded.text
+    row = loaded.json()["data"][0]
+    assert row["master_barang_arkas_id"] is None
+    assert row["source_item_id"] == "rkas-item-no-reference"
+    assert row["source_snapshot"] == {
+        "activity_name": "Kegiatan tanpa referensi",
+        "account_code": "5.1.02.01",
+        "id_barang": "",
+        "item_name": "Nama resmi dari ARKAS",
+        "display_item_name": "Nama resmi dari ARKAS",
+        "reference_id": None,
+        "unit": "unit",
+        "unit_price": 1000,
+    }
+    assert row["nama_barang"] == "Nama resmi dari ARKAS"
+    assert row["nama_barang_custom"] == "Nama manual"
+    assert row["explanation"] == "Penjelasan yang diubah pengguna"
+    assert row["satuan"] == "unit"
+
+    resynced = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOSP Reguler",
+                    "budget_id": "budget-2026-no-reference",
+                    "items": [
+                        {
+                            "item_id": "rkas-item-no-reference",
+                            "id_barang": "barang-baru",
+                            "activity_code": "02.02.01",
+                            "activity_name": "Kegiatan tanpa referensi",
+                            "account_code": "5.1.02.09",
+                            "description": "Nama ARKAS yang baru",
+                            "month": 1,
+                            "volume": 4,
+                            "unit": "paket",
+                            "unit_price": 2000,
+                            "amount": 8000,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert resynced.status_code == 200, resynced.text
+
+    reloaded = spj_client.get("/api/rkas/draft/items", params=scope)
+    assert reloaded.status_code == 200, reloaded.text
+    row_after_sync = reloaded.json()["data"][0]
+    assert row_after_sync["source_snapshot"] == row["source_snapshot"]
+    assert row_after_sync["kode_rekening"] == "5.1.02.01"
+    assert row_after_sync["id_barang"] == ""
+    assert row_after_sync["nama_barang"] == "Nama resmi dari ARKAS"
+    assert row_after_sync["satuan"] == "unit"
+    assert row_after_sync["nama_barang_custom"] == "Nama manual"
+    assert row_after_sync["explanation"] == "Penjelasan yang diubah pengguna"
+    assert row_after_sync["monthly_volumes"] == [2] + [0] * 11
+    assert row_after_sync["unit_price"] == 1000
+
+
+def test_rkas_reference_snapshot_removes_stale_items_and_detaches_drafts(
+    spj_client,
+):
+    synced_rkas = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOSP Reguler",
+                    "budget_id": "budget-2026-stale-reference",
+                    "items": [
+                        {
+                            "item_id": "rkas-item-stale-reference",
+                            "id_barang": "old-item",
+                            "account_code": "5.1.02.01",
+                            "description": "Nama resmi dari ARKAS",
+                            "month": 1,
+                            "volume": 1,
+                            "unit": "unit",
+                            "unit_price": 1000,
+                            "amount": 1000,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert synced_rkas.status_code == 200, synced_rkas.text
+    reference_sync = spj_client.post(
+        "/api/master-barang-arkas/sync-arkas",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "kode_rekening": "5.1.02.01",
+                    "id_barang": "old-item",
+                    "nama_barang": "Referensi lama",
+                    "satuan": "unit",
+                }
+            ]
+        },
+    )
+    assert reference_sync.status_code == 200, reference_sync.text
+    reference_id = spj_client.get(
+        "/api/master-barang-arkas",
+        params={"fiscal_year": "2026", "source_fund_id": "1"},
+    ).json()["data"][0]["id"]
+
+    scope = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-2026-stale-reference",
+    }
+    saved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **scope,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference_id,
+                    "source_item_id": "rkas-item-stale-reference",
+                    "activity_name": "Kegiatan dengan referensi usang",
+                    "unit": "unit",
+                    "monthly_volumes": [1] + [0] * 11,
+                    "unit_price": 1000,
+                }
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    removed = spj_client.post(
+        "/api/master-barang-arkas/sync-arkas",
+        json={
+            "fiscal_year": 2026,
+            "source_fund_id": "1",
+            "replace_scope": True,
+            "data": [],
+        },
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["deleted_count"] == 1
+
+    loaded = spj_client.get("/api/rkas/draft/items", params=scope)
+    assert loaded.status_code == 200, loaded.text
+    row = loaded.json()["data"][0]
+    assert row["master_barang_arkas_id"] is None
+    assert row["nama_barang_custom"] == "Referensi lama"
+    assert spj_client.get(
+        "/api/master-barang-arkas",
+        params={"fiscal_year": "2026", "source_fund_id": "1"},
+    ).json()["data"] == []
+
+
+def test_stale_reference_sync_preserves_custom_name_and_source_snapshot(spj_client):
+    scope = {
+        "fiscal_year": 2026,
+        "source_fund_id": "1",
+        "budget_id": "budget-stale-reference",
+    }
+    synced_rkas = spj_client.post(
+        "/api/rkas/sync",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "source_fund_name": "BOSP Reguler",
+                    "budget_id": scope["budget_id"],
+                    "items": [
+                        {
+                            "item_id": "rkas-stale-reference",
+                            "activity_code": "02.02.01",
+                            "activity_name": "Kegiatan",
+                            "account_code": "5.1.02.01",
+                            "description": "Barang sumber",
+                            "month": 1,
+                            "volume": 1,
+                            "unit": "unit",
+                            "unit_price": 100,
+                            "amount": 100,
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert synced_rkas.status_code == 200, synced_rkas.text
+
+    synced_reference = spj_client.post(
+        "/api/master-barang-arkas/sync-arkas",
+        json={
+            "data": [
+                {
+                    "fiscal_year": 2026,
+                    "source_fund_id": "1",
+                    "kode_rekening": "5.1.02.01",
+                    "id_barang": "item-stale",
+                    "nama_barang": "Nama referensi sumber",
+                    "satuan": "unit",
+                }
+            ]
+        },
+    )
+    assert synced_reference.status_code == 200, synced_reference.text
+    reference = spj_client.get(
+        "/api/master-barang-arkas",
+        params={"fiscal_year": 2026, "source_fund_id": "1"},
+    ).json()["data"][0]
+
+    saved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **scope,
+            "items": [
+                {
+                    "master_barang_arkas_id": reference["id"],
+                    "activity_name": "Kegiatan",
+                    "unit": "unit",
+                    "monthly_volumes": [1] + [0] * 11,
+                    "unit_price": 100,
+                },
+                {
+                    "master_barang_arkas_id": reference["id"],
+                    "activity_name": "Kegiatan lain",
+                    "nama_barang_custom": "Nama pilihan pengguna",
+                    "unit": "unit",
+                    "monthly_volumes": [0, 1] + [0] * 10,
+                    "unit_price": 100,
+                },
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+
+    removed_reference = spj_client.post(
+        "/api/master-barang-arkas/sync-arkas",
+        json={
+            "data": [],
+            "fiscal_year": 2026,
+            "source_fund_id": "1",
+            "replace_scope": True,
+        },
+    )
+    assert removed_reference.status_code == 200, removed_reference.text
+    loaded = spj_client.get("/api/rkas/draft/items", params=scope)
+    assert loaded.status_code == 200, loaded.text
+    rows = loaded.json()["data"]
+    row_by_activity = {row["activity_name"]: row for row in rows}
+    assert row_by_activity["Kegiatan"]["nama_barang_custom"] == ""
+    assert (
+        row_by_activity["Kegiatan"]["nama_barang"] == "Nama referensi sumber"
+    )
+    assert (
+        row_by_activity["Kegiatan lain"]["nama_barang_custom"]
+        == "Nama pilihan pengguna"
+    )
+    assert (
+        row_by_activity["Kegiatan lain"]["nama_barang"]
+        == "Nama referensi sumber"
+    )
+    assert all(row["master_barang_arkas_id"] is None for row in rows)
+
+    resaved = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **scope,
+            "items": [
+                {
+                    "source_snapshot": row["source_snapshot"],
+                    "activity_name": row["activity_name"],
+                    "nama_barang_custom": row["nama_barang_custom"],
+                    "unit": row["satuan"],
+                    "monthly_volumes": row["monthly_volumes"],
+                    "unit_price": row["unit_price"],
+                }
+                for row in rows
+            ],
+        },
+    )
+    assert resaved.status_code == 200, resaved.text
+
+
 def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
     synced_rkas = spj_client.post(
         "/api/rkas/sync",
@@ -3172,9 +3527,21 @@ def test_draft_rkas_persists_months_and_validates_reference_price(spj_client):
     )
     assert same_items_different_explanations.status_code == 400
     assert (
-        "baris dengan nama kegiatan"
+        "baris dengan kegiatan"
         in same_items_different_explanations.json()["detail"]
     )
+
+    same_items_different_custom_names = spj_client.put(
+        "/api/rkas/draft/items",
+        json={
+            **base_payload,
+            "items": [
+                {**repeated_reference_item, "nama_barang_custom": "Nama A"},
+                {**repeated_reference_item, "nama_barang_custom": "Nama B"},
+            ],
+        },
+    )
+    assert same_items_different_custom_names.status_code == 400
 
     removed_duplicate = spj_client.put(
         "/api/rkas/draft/items",
@@ -3571,6 +3938,105 @@ def test_draft_rkas_custom_item_name_migration_adds_blank_name_to_existing_rows(
     engine.dispose()
 
 
+def test_draft_rkas_reference_migration_allows_null_reference_ids(tmp_path):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect
+
+    migration_path = (
+        BACKEND_DIR
+        / "alembic"
+        / "versions"
+        / "e7c4a9d2b613_allow_draft_rkas_items_without_reference.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "draft_rkas_nullable_reference_migration",
+        migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'draft-rkas-nullable-reference-migration.db'}"
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE master_barang_arkas (id INTEGER PRIMARY KEY)"
+        )
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE draft_rkas_item (
+                id INTEGER PRIMARY KEY,
+                master_barang_arkas_id INTEGER NOT NULL,
+                FOREIGN KEY(master_barang_arkas_id)
+                    REFERENCES master_barang_arkas(id) ON DELETE RESTRICT
+            )
+            """
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO master_barang_arkas (id) VALUES (1)"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (id, master_barang_arkas_id) VALUES (1, 1)"
+        )
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+
+        reference_column = next(
+            column
+            for column in inspect(connection).get_columns("draft_rkas_item")
+            if column["name"] == "master_barang_arkas_id"
+        )
+        assert reference_column["nullable"] is True
+        connection.exec_driver_sql(
+            "INSERT INTO draft_rkas_item (id, master_barang_arkas_id) VALUES (2, NULL)"
+        )
+    engine.dispose()
+
+
+def test_draft_rkas_source_snapshot_migration_adds_nullable_json_column(tmp_path):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect
+
+    migration_path = (
+        BACKEND_DIR
+        / "alembic"
+        / "versions"
+        / "f15a2c9e6d30_add_draft_rkas_source_snapshot.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "draft_rkas_source_snapshot_migration",
+        migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'draft-rkas-source-snapshot-migration.db'}"
+    )
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE draft_rkas_item (id INTEGER PRIMARY KEY)"
+        )
+        context = MigrationContext.configure(connection)
+        with Operations.context(context):
+            migration.upgrade()
+
+        source_snapshot_column = next(
+            column
+            for column in inspect(connection).get_columns("draft_rkas_item")
+            if column["name"] == "source_snapshot"
+        )
+        assert source_snapshot_column["nullable"] is True
+    engine.dispose()
+
+
 def test_rkas_monthly_uniqueness_migration_allows_duplicate_source_rows(tmp_path):
     import importlib.util
 
@@ -3747,6 +4213,50 @@ def test_arkas_item_references_are_saved_and_upserted_by_account_and_item(spj_cl
     assert next(row for row in rows if row["kode_rekening"] == "5.1.02.01")[
         "harga_terendah"
     ] == 50000
+
+
+def test_master_barang_latest_scope_returns_only_latest_references(spj_client):
+    for fiscal_year, source_fund_id, item_id in [
+        (2026, "fund-1", "older-item"),
+        (2027, "fund-2", "latest-item"),
+    ]:
+        response = spj_client.post(
+            "/api/master-barang-arkas/sync-arkas",
+            json={
+                "data": [
+                    {
+                        "fiscal_year": fiscal_year,
+                        "source_fund_id": source_fund_id,
+                        "source_fund_name": "BOS Reguler",
+                        "kode_rekening": "5.1.02.01",
+                        "id_barang": item_id,
+                        "nama_barang": item_id,
+                        "satuan": "Unit",
+                    }
+                ]
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    latest = spj_client.get(
+        "/api/master-barang-arkas",
+        params={"latest_scope": "true"},
+    )
+    assert latest.status_code == 200, latest.text
+    result = latest.json()
+    assert [item["id_barang"] for item in result["data"]] == ["latest-item"]
+    assert result["scopes"] == [
+        {
+            "fiscal_year": 2027,
+            "source_fund_id": "fund-2",
+            "source_fund_name": "BOS Reguler",
+        },
+        {
+            "fiscal_year": 2026,
+            "source_fund_id": "fund-1",
+            "source_fund_name": "BOS Reguler",
+        },
+    ]
 
 
 def test_arkas_item_reference_sync_rejects_mixed_scope(spj_client):

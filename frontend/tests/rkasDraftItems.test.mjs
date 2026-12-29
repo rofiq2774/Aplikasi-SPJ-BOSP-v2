@@ -3,14 +3,162 @@ import assert from "node:assert/strict";
 import {
   appendMissingDraftRkasBaseItems,
   buildDraftRkasExcelRows,
-  clearLegacyDraftRkasSourceExplanation,
-  draftRkasDuplicateKey,
+  draftRkasArkasName,
+  draftRkasBkuIdentityMatches,
+  draftRkasSourceIdentity,
+  draftRkasIdentityForMatching,
+  draftRkasSyncIdentityMatches,
+  findDraftRkasReferenceForBaseItem,
+  draftRkasDuplicateMatches,
+  draftRkasSearchText,
+  filterActiveDraftRkasItems,
+  filterDraftRkasReferencesForContext,
   draftRkasSourceItemKey,
   findDraftRkasBaseItemBySourceId,
   hasDraftRkasPriceChange,
   hasDraftRkasDuplicate,
+  replaceDraftRkasReferenceScope,
   reconcileDeletedDraftRkasItemsAfterSync,
+  sortDraftRkasBarangReferences,
 } from "../src/rkasDraftItems.mjs";
+
+test("replaces references only in the selected year and fund scope", () => {
+  const otherScope = {
+    fiscal_year: 2026,
+    source_fund_id: "fund-1",
+    id_barang: "old-year",
+  };
+  const staleReference = {
+    fiscal_year: 2027,
+    source_fund_id: "fund-1",
+    id_barang: "stale",
+  };
+  const refreshedReference = {
+    fiscal_year: 2027,
+    source_fund_id: "fund-1",
+    id_barang: "current",
+  };
+
+  assert.deepEqual(
+    replaceDraftRkasReferenceScope(
+      [otherScope, staleReference],
+      [refreshedReference],
+      { fiscal_year: 2027, source_fund_id: "fund-1" },
+    ),
+    [otherScope, refreshedReference],
+  );
+  assert.deepEqual(
+    replaceDraftRkasReferenceScope(
+      [otherScope, staleReference],
+      [],
+      { fiscal_year: 2027, source_fund_id: "fund-1" },
+    ),
+    [otherScope],
+  );
+});
+
+test("filters Draft RKAS references to the selected year and fund", () => {
+  const activeReference = {
+    fiscal_year: 2027,
+    source_fund_id: "fund-1",
+    id_barang: "active",
+  };
+  const references = [
+    activeReference,
+    { fiscal_year: 2026, source_fund_id: "fund-1", id_barang: "old-year" },
+    { fiscal_year: 2027, source_fund_id: "fund-2", id_barang: "other-fund" },
+  ];
+
+  assert.deepEqual(
+    filterDraftRkasReferencesForContext(references, {
+      fiscal_year: 2027,
+      source_fund_id: "fund-1",
+      budget_id: "budget-1",
+    }),
+    [activeReference],
+  );
+  assert.deepEqual(filterDraftRkasReferencesForContext(references, null), []);
+});
+
+test("prefers the item reference from the active RKAS year and fund", () => {
+  const oldReference = {
+    fiscal_year: 2026,
+    source_fund_id: "fund-1",
+    id_barang: "barang-1",
+    kode_rekening: "5.1.02.01",
+    nama_barang: "Nama lama",
+  };
+  const activeReference = {
+    fiscal_year: 2027,
+    source_fund_id: "fund-1",
+    id_barang: "barang-1",
+    kode_rekening: "5.1.02.01",
+    nama_barang: "Nama ARKAS terbaru",
+  };
+  const references = [oldReference, activeReference];
+  const context = { fiscal_year: 2027, source_fund_id: "fund-1" };
+
+  assert.equal(
+    findDraftRkasReferenceForBaseItem(
+      { id_barang: "barang-1", account_code: "5.1.02.01" },
+      references,
+      context,
+    ),
+    activeReference,
+  );
+  assert.deepEqual(
+    sortDraftRkasBarangReferences(references, context),
+    [activeReference, oldReference],
+  );
+  assert.equal(
+    findDraftRkasReferenceForBaseItem(
+      { id_barang: "barang-1", account_code: "5.1.02.01" },
+      [oldReference],
+      context,
+    ),
+    null,
+  );
+});
+
+test("uses the ARKAS source name when an item reference name is missing", () => {
+  assert.equal(
+    draftRkasArkasName({
+      nama_barang: "",
+      _base_item: { source_description: "Nama dari ARKAS" },
+    }),
+    "Nama dari ARKAS",
+  );
+  assert.equal(
+    draftRkasArkasName({
+      nama_barang: "Nama Referensi",
+      _base_item: { source_description: "Nama dari ARKAS" },
+    }),
+    "Nama dari ARKAS",
+  );
+  assert.equal(
+    draftRkasArkasName({
+      nama_barang: "Nama Referensi",
+      _base_item: { source_description: "" },
+    }),
+    "Nama Referensi",
+  );
+  assert.equal(
+    draftRkasArkasName({
+      nama_barang: "  ",
+      _base_item: { source_description: "Nama dari ARKAS" },
+    }),
+    "Nama dari ARKAS",
+  );
+});
+
+test("searches Draft RKAS by the displayed ARKAS source description", () => {
+  const searchText = draftRkasSearchText({
+    nama_barang: "",
+    _base_item: { source_description: "Biaya Pendaftaran Google Developer" },
+  });
+
+  assert.ok(searchText.includes("developer"));
+});
 
 test("builds Draft RKAS Excel rows with 12 monthly volumes", () => {
   const items = [
@@ -43,8 +191,51 @@ test("builds Draft RKAS Excel rows with 12 monthly volumes", () => {
   assert.equal(rows[0]["Nama Barang/Jasa Custom"], "Nama Baru");
   assert.equal(rows[0]["Volume Jan"], 1);
   assert.equal(rows[0]["Volume Feb"], 2);
+  assert.equal(rows[0]["Volume Mar"], null);
+  assert.equal(rows[0]["Volume Des"], null);
   assert.equal(rows[0]["Harga Satuan"], 12500);
   assert.equal(rows[0]["Harga"], 37500);
+});
+
+test("exports a Draft total that includes BKU actual price and planned remainder", () => {
+  const [row] = buildDraftRkasExcelRows(
+    [
+      {
+        source_item_id: "rkas-item-1",
+        unit_price: 100,
+        monthly_volumes: [5, ...Array(11).fill(0)],
+        _base_item: {
+          bku_realization_monthly_volumes: [3, ...Array(11).fill(0)],
+          bku_realization_monthly_amounts: [240, ...Array(11).fill(0)],
+        },
+      },
+    ],
+    () => false,
+  );
+
+  assert.equal(row.Harga, 440);
+});
+
+test("uses the ARKAS source description when no item reference is available", () => {
+  const rows = buildDraftRkasExcelRows(
+    [
+      {
+        source_item_id: "rkas-item-1",
+        activity_name: "Kegiatan Uji",
+        monthly_volumes: [1, ...Array(11).fill(0)],
+        unit_price: 5000,
+        _base_item: { source_description: "Nama dari ARKAS" },
+      },
+      {
+        monthly_volumes: Array(12).fill(0),
+        unit_price: 0,
+      },
+    ],
+    () => false,
+  );
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]["Nama Barang/Jasa sesuai ARKAS"], "Nama dari ARKAS");
 });
 
 test("adds newly synced RKAS rows without replacing saved draft rows", () => {
@@ -79,26 +270,39 @@ test("does not re-add a base row already represented by a saved draft", () => {
   assert.deepEqual(result.items, [savedRow]);
 });
 
-test("duplicate identity ignores explanation but preserves BKU row types", () => {
+test("duplicate identity ignores custom text and uses all source identity fields", () => {
   const item = {
     activity_name: "Kegiatan",
     explanation: "Penjelasan awal",
+    kode_rekening: "R1",
+    id_barang: "barang-1",
     nama_barang: "Barang",
     satuan: "paket",
     unit_price: 100,
   };
 
   assert.equal(
-    draftRkasDuplicateKey(item),
-    draftRkasDuplicateKey({ ...item, explanation: "Penjelasan berbeda" }),
+    draftRkasDuplicateMatches(item, {
+      ...item,
+      explanation: "Penjelasan berbeda",
+      nama_barang_custom: "Nama pilihan pengguna",
+    }),
+    true,
   );
-  assert.notEqual(
-    draftRkasDuplicateKey(item),
-    draftRkasDuplicateKey({ ...item, has_bku_realization: true }),
+  assert.equal(
+    draftRkasDuplicateMatches(item, { ...item, has_bku_realization: true }),
+    false,
   );
-  assert.notEqual(
-    draftRkasDuplicateKey(item),
-    draftRkasDuplicateKey({ ...item, has_bku_remainder: true }),
+  assert.equal(
+    draftRkasDuplicateMatches(item, { ...item, has_bku_remainder: true }),
+    false,
+  );
+  assert.equal(
+    draftRkasDuplicateMatches(item, {
+      ...item,
+      kode_rekening: "R2",
+    }),
+    false,
   );
 });
 
@@ -129,49 +333,356 @@ test("RKAS source fallback identity ignores explanation", () => {
 });
 
 test("matches a saved Draft row to its RKAS source item ID", () => {
-  const baseItems = [{ item_id: "rkas-1" }, { item_id: "rkas-2" }];
+  const baseItems = [
+    {
+      item_id: "rkas-1",
+      activity_name: "Kegiatan A",
+      account_code: "5.1.02.01",
+      id_barang: "barang-1",
+      description: "Barang A",
+      unit: "paket",
+      unit_price: 100,
+    },
+    {
+      item_id: "rkas-2",
+      activity_name: "Kegiatan B",
+      account_code: "5.1.02.02",
+      id_barang: "barang-2",
+      description: "Barang B",
+      unit: "unit",
+      unit_price: 250,
+    },
+  ];
 
   assert.equal(
     findDraftRkasBaseItemBySourceId(
-      { source_item_id: "rkas-2" },
+      {
+        source_item_id: "rkas-2",
+        source_snapshot: draftRkasSourceIdentity(baseItems[1]),
+      },
       baseItems,
+      draftRkasSourceIdentity,
     ),
     baseItems[1],
   );
   assert.equal(
-    findDraftRkasBaseItemBySourceId({ source_item_id: "missing" }, baseItems),
+    findDraftRkasBaseItemBySourceId(
+      {
+        source_item_id: "rkas-2",
+        source_snapshot: draftRkasSourceIdentity(baseItems[1]),
+      },
+      [
+        {
+          ...baseItems[1],
+          account_code: "5.1.02.09",
+        },
+      ],
+      draftRkasSourceIdentity,
+    ),
     null,
   );
-  assert.equal(findDraftRkasBaseItemBySourceId({}, baseItems), null);
+  assert.equal(
+    findDraftRkasBaseItemBySourceId(
+      {
+        source_item_id: "missing",
+        source_snapshot: draftRkasSourceIdentity(baseItems[1]),
+      },
+      baseItems,
+      draftRkasSourceIdentity,
+    ),
+    null,
+  );
+  assert.equal(
+    findDraftRkasBaseItemBySourceId({}, baseItems, draftRkasSourceIdentity),
+    null,
+  );
+});
+
+test("sync identity requires every field and item name or ID", () => {
+  const identity = {
+    activity_name: "Kegiatan A",
+    account_code: "5.1.02.01",
+    id_barang: "barang-1",
+    item_name: "Barang A",
+    unit: "paket",
+    unit_price: 100,
+  };
+
+  assert.equal(draftRkasSyncIdentityMatches(identity, { ...identity }), true);
+  assert.equal(
+    draftRkasSyncIdentityMatches(identity, {
+      ...identity,
+      nama_barang_custom: "Nama pilihan pengguna",
+      explanation: "Penjelasan pilihan pengguna",
+    }),
+    true,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(
+      {
+        ...identity,
+        id_barang: "barang-lama",
+        item_name: "",
+        display_item_name: "",
+      },
+      {
+        ...identity,
+        id_barang: "barang-baru",
+        item_name: "",
+        display_item_name: "",
+        nama_barang_custom: "Nama pilihan pengguna",
+      },
+    ),
+    false,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(
+      { ...identity, monthly_volumes: [1, ...Array(11).fill(0)] },
+      { ...identity, monthly_volumes: [2, ...Array(11).fill(0)] },
+    ),
+    true,
+  );
+  for (const changed of [
+    { activity_name: "Kegiatan B" },
+    { account_code: "5.1.02.02" },
+    { unit: "unit" },
+    { unit_price: 101 },
+    { id_barang: "barang-2", item_name: "Barang B" },
+  ]) {
+    assert.equal(
+      draftRkasSyncIdentityMatches(identity, { ...identity, ...changed }),
+      false,
+    );
+  }
+  assert.equal(
+    draftRkasSyncIdentityMatches(identity, {
+      ...identity,
+      item_name: "Nama Baru",
+    }),
+    true,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(identity, {
+      ...identity,
+      id_barang: "barang-lain",
+    }),
+    true,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(
+      {
+        ...identity,
+        id_barang: "barang-lama",
+        item_name: "Nama lama",
+        display_item_name: "Barang A",
+      },
+      {
+        ...identity,
+        id_barang: "barang-baru",
+        item_name: "Nama sumber lain",
+        display_item_name: "Barang A",
+      },
+    ),
+    true,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(
+      { ...identity, id_barang: "", item_name: "", display_item_name: "Barang A" },
+      {
+        ...identity,
+        id_barang: "",
+        item_name: "",
+        display_item_name: "Barang A",
+        nama_barang_custom: "Nama custom pengguna",
+        explanation: "Penjelasan pengguna",
+      },
+    ),
+    true,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(identity, { ...identity, unit_price: null }),
+    false,
+  );
+  assert.equal(
+    draftRkasSyncIdentityMatches(identity, { ...identity, unit: "" }),
+    false,
+  );
+});
+
+test("BKU identity requires four fields and ignores unit price", () => {
+  const identity = {
+    activity_name: "Kegiatan A",
+    account_code: "5.1.02.01",
+    id_barang: "barang-1",
+    item_name: "Barang A",
+    unit: "paket",
+    unit_price: 100,
+  };
+
+  assert.equal(
+    draftRkasBkuIdentityMatches(identity, {
+      ...identity,
+      unit_price: 150,
+      nama_barang_custom: "Nama pilihan pengguna",
+      explanation: "Penjelasan pilihan pengguna",
+    }),
+    true,
+  );
+  assert.equal(
+    draftRkasBkuIdentityMatches(
+      { ...identity, id_barang: "barang-lama", item_name: "" },
+      {
+        ...identity,
+        id_barang: "barang-baru",
+        item_name: "",
+        nama_barang_custom: "Nama pilihan pengguna",
+      },
+    ),
+    false,
+  );
+  for (const changed of [
+    { activity_name: "Kegiatan B" },
+    { account_code: "5.1.02.02" },
+    { unit: "unit" },
+    { id_barang: "barang-2", item_name: "Barang B" },
+  ]) {
+    assert.equal(
+      draftRkasBkuIdentityMatches(identity, { ...identity, ...changed }),
+      false,
+    );
+  }
+  assert.equal(
+    draftRkasBkuIdentityMatches(
+      { ...identity, id_barang: "" },
+      { ...identity, id_barang: "" },
+    ),
+    true,
+  );
 });
 
 test("detects a Draft unit price that differs from its RKAS source", () => {
   assert.equal(hasDraftRkasPriceChange(12500, 10000), true);
   assert.equal(hasDraftRkasPriceChange(10000, 10000), false);
   assert.equal(hasDraftRkasPriceChange(null, 0), false);
+  assert.equal(hasDraftRkasPriceChange(12000, 12000), false);
 });
 
-test("clears legacy ARKAS descriptions but keeps user mapping text", () => {
+test("regenerates a deleted Draft row matched by its current source identity", () => {
+  const oldSnapshot = {
+    activity_name: "Kegiatan",
+    account_code: "R1",
+    id_barang: "barang-1",
+    item_name: "Barang",
+    unit: "paket",
+    unit_price: 100,
+  };
+  const deletedItem = {
+    is_removed: true,
+    source_snapshot: oldSnapshot,
+    activity_name: "Kegiatan",
+    kode_rekening: "R1",
+    id_barang: "barang-1",
+    nama_barang: "Barang",
+    satuan: "paket",
+    unit_price: 120,
+    monthly_volumes: Array(12).fill(0),
+  };
+  const sourceItem = {
+    item_id: "rkas-item-1",
+    activity_name: "Kegiatan",
+    account_code: "R1",
+    id_barang: "barang-1",
+    source_description: "Barang",
+    unit: "paket",
+    unit_price: 120,
+  };
+  const sourceIdentity = draftRkasSourceIdentity(sourceItem);
+  const base = { ...sourceItem, monthly_volumes: [4, ...Array(11).fill(0)] };
+
   assert.equal(
-    clearLegacyDraftRkasSourceExplanation(
-      "Penjelasan dari ARKAS",
-      "Penjelasan dari ARKAS",
+    draftRkasSyncIdentityMatches(
+      draftRkasIdentityForMatching(deletedItem),
+      sourceIdentity,
     ),
-    "",
+    true,
   );
   assert.equal(
-    clearLegacyDraftRkasSourceExplanation(
-      "Pemetaan subkegiatan",
-      "Penjelasan dari ARKAS",
-    ),
-    "Pemetaan subkegiatan",
+    draftRkasSyncIdentityMatches(oldSnapshot, sourceIdentity),
+    false,
   );
+
+  const reconciled = reconcileDeletedDraftRkasItemsAfterSync(
+    [deletedItem],
+    (item) =>
+      draftRkasSyncIdentityMatches(
+        draftRkasIdentityForMatching(item),
+        sourceIdentity,
+      )
+        ? base
+        : null,
+  );
+  const merged = appendMissingDraftRkasBaseItems(
+    reconciled.items,
+    [base],
+    (item) =>
+      item.source_item_id === "rkas-item-1" ? base : null,
+    (missingItems) =>
+      missingItems.map((item) => ({
+        source_item_id: item.item_id,
+        monthly_volumes: [...item.monthly_volumes],
+        unit_price: item.unit_price,
+        is_removed: false,
+      })),
+  );
+  assert.equal(reconciled.removedCount, 1);
+  assert.equal(merged.addedCount, 1);
+  assert.equal(merged.items.length, 1);
+  assert.equal(merged.items[0].source_item_id, "rkas-item-1");
+  assert.equal(merged.items[0].is_removed, false);
+  assert.deepEqual(merged.items[0].monthly_volumes, base.monthly_volumes);
+});
+
+test("regenerates a source row when its deleted Draft marker is incomplete", () => {
+  const base = {
+    item_id: "rkas-item-1",
+    monthly_volumes: [3, ...Array(11).fill(0)],
+    has_bku_realization: false,
+    has_bku_remainder: false,
+  };
+  const incompleteDeletedItem = {
+    is_removed: true,
+    monthly_volumes: [1, ...Array(11).fill(0)],
+  };
+  const reconciled = reconcileDeletedDraftRkasItemsAfterSync(
+    [incompleteDeletedItem],
+    () => null,
+  );
+  const merged = appendMissingDraftRkasBaseItems(
+    reconciled.items,
+    [base],
+    () => null,
+    (missingItems) =>
+      missingItems.map((item) => ({
+        source_item_id: item.item_id,
+        monthly_volumes: [...item.monthly_volumes],
+        is_removed: false,
+      })),
+  );
+
+  assert.equal(reconciled.removedCount, 1);
+  assert.equal(merged.addedCount, 1);
+  assert.equal(merged.items.length, 1);
+  assert.equal(merged.items[0].source_item_id, "rkas-item-1");
+  assert.equal(merged.items[0].is_removed, false);
+  assert.deepEqual(merged.items[0].monthly_volumes, base.monthly_volumes);
 });
 
 test("removed RKAS rows do not block an active duplicate", () => {
   const candidate = {
     master_barang_arkas_id: 1,
     activity_name: "Kegiatan",
+    kode_rekening: "R1",
+    id_barang: "barang-1",
     nama_barang: "Barang",
     satuan: "paket",
     unit_price: 100,
@@ -187,42 +698,96 @@ test("removed RKAS rows do not block an active duplicate", () => {
     hasDraftRkasDuplicate([candidate], candidate, isRemoved),
     true,
   );
+  assert.equal(
+    hasDraftRkasDuplicate(
+      [candidate],
+      { ...candidate, nama_barang_custom: "Nama pilihan pengguna" },
+      isRemoved,
+    ),
+    true,
+  );
 });
 
-test("reactivates a removed source row after sync and preserves draft text", () => {
+test("filters deleted Draft rows from active items", () => {
+  const active = { name: "Aktif" };
+  const deleted = { name: "Dihapus", is_removed: true };
+
+  assert.deepEqual(
+    filterActiveDraftRkasItems(
+      [active, deleted],
+      (item) => item.is_removed,
+    ),
+    [active],
+  );
+});
+
+test("regenerates deleted rows after sync without duplicating them on later sync", () => {
   const base = {
+    item_id: "rkas-item-1",
     monthly_volumes: [4, ...Array(11).fill(0)],
+    unit_price: 100,
     has_bku_realization: false,
     has_bku_remainder: false,
   };
   const deletedItem = {
+    source_item_id: "rkas-item-1",
     is_removed: true,
     explanation: "Penjelasan Draft",
     unit_price: 150,
-    monthly_volumes: Array(12).fill(0),
+    monthly_volumes: [1, ...Array(11).fill(0)],
   };
+  const findBaseItem = (item) =>
+    item.source_item_id === base.item_id ? base : null;
+  const createDraftItems = (items) =>
+    items.map((item) => ({
+      source_item_id: item.item_id,
+      monthly_volumes: [...item.monthly_volumes],
+      unit_price: item.unit_price,
+      is_removed: false,
+    }));
 
-  const result = reconcileDeletedDraftRkasItemsAfterSync(
+  const reconciled = reconcileDeletedDraftRkasItemsAfterSync(
     [deletedItem],
-    () => base,
+    findBaseItem,
   );
+  const merged = appendMissingDraftRkasBaseItems(
+    reconciled.items,
+    [base],
+    findBaseItem,
+    createDraftItems,
+  );
+  assert.equal(reconciled.removedCount, 1);
+  assert.equal(merged.addedCount, 1);
+  assert.equal(merged.items.length, 1);
+  assert.equal(merged.items[0].is_removed, false);
+  assert.equal(merged.items[0].unit_price, base.unit_price);
+  assert.deepEqual(merged.items[0].monthly_volumes, base.monthly_volumes);
 
-  assert.equal(result.reactivatedCount, 1);
-  assert.equal(result.removedCount, 0);
-  assert.deepEqual(result.items[0].monthly_volumes, base.monthly_volumes);
-  assert.equal(result.items[0].is_removed, false);
-  assert.equal(result.items[0].explanation, "Penjelasan Draft");
-  assert.equal(result.items[0].unit_price, 150);
+  const nextSync = reconcileDeletedDraftRkasItemsAfterSync(
+    merged.items,
+    findBaseItem,
+  );
+  const nextMerge = appendMissingDraftRkasBaseItems(
+    nextSync.items,
+    [base],
+    findBaseItem,
+    createDraftItems,
+  );
+  assert.equal(nextMerge.addedCount, 0);
+  assert.equal(nextMerge.items.length, 1);
+  assert.equal(nextMerge.items[0].is_removed, false);
 });
 
-test("reactivates only one deleted draft row per RKAS source", () => {
+test("regenerates one Draft row per RKAS source after sync", () => {
   const bases = {
     first: {
+      item_id: "first",
       monthly_volumes: [4, ...Array(11).fill(0)],
       has_bku_realization: false,
       has_bku_remainder: false,
     },
     second: {
+      item_id: "second",
       monthly_volumes: [6, ...Array(11).fill(0)],
       has_bku_realization: false,
       has_bku_remainder: false,
@@ -238,17 +803,29 @@ test("reactivates only one deleted draft row per RKAS source", () => {
     removedRows,
     (item) => bases[item.source],
   );
+  const merged = appendMissingDraftRkasBaseItems(
+    result.items,
+    Object.values(bases),
+    (item) => bases[item.source],
+    (missingItems) =>
+      missingItems.map((item) => ({
+        source: item.item_id,
+        monthly_volumes: [...item.monthly_volumes],
+        is_removed: false,
+      })),
+  );
 
-  assert.equal(result.reactivatedCount, 2);
-  assert.equal(result.removedCount, 2);
-  assert.equal(result.items.length, 2);
+  assert.equal(result.removedCount, 4);
+  assert.equal(merged.addedCount, 2);
+  assert.equal(merged.items.length, 2);
+  assert.ok(merged.items.every((item) => !item.is_removed));
   assert.deepEqual(
-    result.items.map((item) => item._base_item),
-    [bases.first, bases.second],
+    merged.items.map((item) => item.source).sort(),
+    ["first", "second"],
   );
 });
 
-test("keeps an existing active row instead of reactivating its deleted duplicate", () => {
+test("keeps an existing active row instead of preserving its deleted duplicate", () => {
   const base = {
     monthly_volumes: [4, ...Array(11).fill(0)],
     has_bku_realization: false,
@@ -268,12 +845,11 @@ test("keeps an existing active row instead of reactivating its deleted duplicate
     () => base,
   );
 
-  assert.equal(result.reactivatedCount, 0);
   assert.equal(result.removedCount, 1);
   assert.deepEqual(result.items, [activeRow]);
 });
 
-test("removes duplicate rows that were already reactivated by an earlier sync", () => {
+test("removes duplicate active rows for the same source after sync", () => {
   const base = {
     monthly_volumes: [4, ...Array(11).fill(0)],
     has_bku_realization: false,
@@ -289,25 +865,45 @@ test("removes duplicate rows that were already reactivated by an earlier sync", 
     () => base,
   );
 
-  assert.equal(result.reactivatedCount, 0);
   assert.equal(result.removedCount, 1);
   assert.deepEqual(result.items, [activeRows[0]]);
 });
 
-test("does not reactivate BKU-derived rows", () => {
+test("regenerates a removed BKU source row with its current source volume", () => {
   const base = {
+    item_id: "rkas-item-1",
     monthly_volumes: [4, ...Array(11).fill(0)],
     has_bku_realization: true,
+    has_bku_remainder: true,
   };
 
   const result = reconcileDeletedDraftRkasItemsAfterSync(
-    [{ monthly_volumes: Array(12).fill(0) }],
-    () => base,
+    [{
+      source_item_id: "rkas-item-1",
+      is_removed: true,
+      monthly_volumes: Array(12).fill(0),
+    }],
+    (item) => item.source_item_id === base.item_id ? base : null,
+  );
+  const merged = appendMissingDraftRkasBaseItems(
+    result.items,
+    [base],
+    (item) => item.source_item_id === base.item_id ? base : null,
+    (missingItems) =>
+      missingItems.map((item) => ({
+        source_item_id: item.item_id,
+        monthly_volumes: [...item.monthly_volumes],
+        is_removed: false,
+        has_bku_realization: item.has_bku_realization,
+        has_bku_remainder: item.has_bku_remainder,
+      })),
   );
 
-  assert.equal(result.reactivatedCount, 0);
-  assert.equal(result.removedCount, 0);
-  assert.deepEqual(result.items[0].monthly_volumes, Array(12).fill(0));
+  assert.equal(result.removedCount, 1);
+  assert.equal(merged.addedCount, 1);
+  assert.equal(merged.items[0].is_removed, false);
+  assert.equal(merged.items[0].has_bku_realization, true);
+  assert.deepEqual(merged.items[0].monthly_volumes, base.monthly_volumes);
 });
 
 test("drops a removed draft row when its RKAS source no longer exists", () => {
@@ -325,7 +921,6 @@ test("drops a removed draft row when its RKAS source no longer exists", () => {
     () => null,
   );
 
-  assert.equal(result.reactivatedCount, 0);
   assert.equal(result.removedCount, 1);
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].is_removed, false);

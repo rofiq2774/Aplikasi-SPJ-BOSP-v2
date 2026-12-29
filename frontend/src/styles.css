@@ -2960,14 +2960,10 @@ tbody tr:hover td {
   background: #dcfce7 !important;
 }
 
-.draft-rkas-table tbody tr.is-draft-rkas-bku-realized td {
-  background: #e2e8f0 !important;
-}
-
-.draft-rkas-table tbody tr.is-draft-rkas-bku-realized input[readonly],
-.draft-rkas-table tbody tr.is-draft-rkas-bku-realized textarea[readonly] {
-  background: #f1f5f9;
-  color: #334155;
+.draft-rkas-table input[readonly],
+.draft-rkas-table textarea[readonly] {
+  background: transparent;
+  color: inherit;
   cursor: not-allowed;
 }
 
@@ -2984,13 +2980,32 @@ tbody tr:hover td {
   background: #fee2e2 !important;
 }
 
+.draft-rkas-table tbody td.is-draft-rkas-bku-month {
+  background: #e2e8f0 !important;
+}
+
 .draft-rkas-bku-status,
-.draft-rkas-bku-remainder {
+.draft-rkas-bku-remainder,
+.draft-rkas-bku-over-volume {
   display: block;
   margin-top: 4px;
   color: #334155;
   font-size: 11px;
   font-weight: 600;
+}
+
+.draft-rkas-bku-over-volume {
+  color: #b91c1c;
+}
+
+.draft-rkas-bku-details {
+  margin-top: 4px;
+  font-size: 11px;
+}
+
+.draft-rkas-bku-details ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
 }
 
 .draft-rkas-table tbody tr.is-draft-rkas-removed td input,

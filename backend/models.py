@@ -265,7 +265,7 @@ class RkasItem(Base):
 
 
 class DraftRkasItem(Base):
-    """Draft belanja yang mengacu pada item referensi ARKAS."""
+    """Draft belanja yang dapat ditautkan ke referensi ARKAS."""
 
     __tablename__ = "draft_rkas_item"
 
@@ -274,9 +274,10 @@ class DraftRkasItem(Base):
         Integer, ForeignKey("rkas_anggaran.id", ondelete="CASCADE"), nullable=False, index=True
     )
     master_barang_arkas_id = Column(
-        Integer, ForeignKey("master_barang_arkas.id", ondelete="RESTRICT"), nullable=False
+        Integer, ForeignKey("master_barang_arkas.id", ondelete="RESTRICT"), nullable=True
     )
     source_item_id = Column(String, nullable=True)
+    source_snapshot = Column(JSON, nullable=True)
     activity_code = Column(String, nullable=False, default="")
     activity_name = Column(String, nullable=False, default="")
     nama_barang_custom = Column(Text, nullable=False, default="")

@@ -2124,19 +2124,8 @@ async function loadDraftRkas({ refreshBku = false, syncContext = null } = {}) {
       return true;
     }
 
-    if (
-      draftRkasDirty &&
-      previousContext &&
-      scopeFilterValue(previousContext) === selectedValue &&
-      !refreshBku
-    ) {
-      draftRkasContext = context;
-      return true;
-    }
-
     const preserveUnsavedDraft = Boolean(
-      refreshBku &&
-        draftRkasDirty &&
+      draftRkasDirty &&
         previousContext &&
         scopeFilterValue(previousContext) === selectedValue,
     );
@@ -2431,7 +2420,7 @@ async function loadDraftRkas({ refreshBku = false, syncContext = null } = {}) {
     );
     if (savedDraftRows.length || preserveUnsavedDraft) {
       const reconciledRemoved =
-        !refreshBku && draftResult.source_synced_after_draft
+        !refreshBku && (draftResult.source_synced_after_draft || preserveUnsavedDraft)
           ? reconcileDeletedDraftRkasItemsAfterSync(
               savedDraftRows,
               findDraftRkasBaseItem,

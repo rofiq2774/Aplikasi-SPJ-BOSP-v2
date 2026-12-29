@@ -1306,3 +1306,49 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   - `npm --prefix frontend run build` berhasil (7.67s, peringatan ukuran chunk Vite > 500 kB yang sudah ada).
   - `git diff --check` lulus.
 - **Status:** BERHASIL.
+
+## 2026-12-29 16:39:20 +07:00
+
+- **Jenis pekerjaan:** Perbaikan lanjutan pemulihan baris Draft RKAS saat sinkronisasi RKAS (penghapusan penanda `is_removed` di backend dan penanganan `draftRkasDirty` di frontend).
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan dengan alur bisnis sinkronisasi Draft RKAS.
+- **File terdampak:**
+  - `backend/main.py:4375-4380` — menghapus baris `DraftRkasItem` dengan `is_removed = True` pada konteks `rkas_anggaran_id` yang disinkronkan saat `POST /rkas/sync` dijalankan.
+  - `frontend/src/app.js:2127-2135,2441` — menghapus early return saat `draftRkasDirty` bernilai `true` setelah sinkronisasi RKAS (`draftRkasLoadedContextKey` direset), sehingga `loadDraftRkas()` tetap memuat ulang data RKAS terbaru, mempertahankan edit yang belum disimpan (`preserveUnsavedDraft`), dan menjalankan rekonsiliasi baris terhapus.
+  - `backend/tests/test_spj_json_flow.py:3612` — menambahkan asersi bahwa baris `is_removed` sudah bersih setelah `POST /api/rkas/sync`.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:**
+  - `node --check frontend/src/app.js` lulus.
+  - `node --test frontend/tests/rkasDraftItems.test.mjs` lulus 28 dari 28 tes.
+  - `python -m pytest backend/tests/test_spj_json_flow.py -k "draft_rkas" -q` lulus 9 tes (65 tes lain tidak dijalankan).
+  - `npm --prefix frontend run build` berhasil (8.46s, peringatan ukuran chunk Vite > 500 kB yang sudah ada).
+  - `git diff --check` lulus.
+- **Status:** BERHASIL (catatan: aplikasi desktop terinstal `v1.5.0` pada screenshot perlu di-build ulang/dipaket ulang agar perubahan kode berlaku pada installer).
+
+## 2026-12-29 16:46:40 +07:00
+
+- **Jenis pekerjaan:** Pembaruan skrip pembersihan database dan build paket aplikasi.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan.
+- **File terdampak:**
+  - `backend/cleanup_buggy_draft_rkas.py:55-60,97-105` — menambahkan argumen `--key` dan pembacaan `.env` di root proyek maupun folder `backend/`.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:**
+  - `python -m PyInstaller --clean --distpath dist/x64 main.spec` di `backend/` berhasil menghasilkan `backend/dist/x64/main.exe`.
+  - `npm run build:react` berhasil menghasilkan bundle di `frontend/dist/`.
+  - `npm run build:electron` gagal di sandbox karena akses cache Electron (`AppData\Local\electron\Cache`) ditolak dan eksekusi di luar sandbox tidak diizinkan pengguna.
+  - `cleanup_buggy_draft_rkas.py --installed` pada database terinstal tidak dijalankan karena `SPJ_DATABASE_KEY` dikelola oleh Electron `safeStorage` saat runtime.
+- **Status:** GAGAL (parsial) — seluruh perbaikan kode dan build backend/frontend selesai, namun pemaketan `npm run build:electron` dan eksekusi pembersihan database terinstal perlu dijalankan langsung oleh pengguna.
+
+## 2026-12-29 16:54:20 +07:00
+
+- **Jenis pekerjaan:** Pembaruan rekonsiliasi `is_removed=True` pada `POST /rkas/sync` sesuai aturan pencocokan ARKAS.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan.
+- **File terdampak:**
+  - `backend/main.py:21,4303-4397,4468-4479` — menambahkan `_normalize_rkas_sync_text` dan `_reconcile_removed_draft_items_on_sync`: setiap sinkronisasi RKAS mencocokkan baris `DraftRkasItem` berstatus `is_removed=True` terhadap item ARKAS masuk (berdasarkan `source_item_id` atau lima identitas sumber). Jika cocok dan belum ada baris aktifnya, `is_removed` diubah menjadi `False` serta `monthly_volumes` dan `unit_price` dipulihkan dari ARKAS; jika tidak cocok (atau sudah ada baris aktifnya), baris `is_removed=True` dihapus permanen.
+  - `backend/tests/test_spj_json_flow.py:3615-3706` — menambahkan `test_rkas_sync_restores_matching_removed_draft_and_deletes_unmatched` untuk menguji pemulihan baris cocok dan penghapusan permanen baris tidak cocok.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:**
+  - `python -m py_compile backend/main.py` lulus.
+  - `python -m pytest backend/tests/test_spj_json_flow.py -k "draft_rkas or rkas_sync_restores" -q` lulus 10 tes (65 tes lain tidak dijalankan).
+  - `node --test frontend/tests/rkasDraftItems.test.mjs` lulus 28 dari 28 tes.
+  - `git diff --check` lulus.
+- **Status:** BERHASIL (untuk pemakaian di aplikasi terinstal, `backend/dist/x64/main.exe` dan installer Electron perlu dibangun ulang).

@@ -54,6 +54,12 @@ def parse_args():
         action="store_true",
         help="Terapkan penghapusan ke database (tanpa flag ini hanya dry-run).",
     )
+    parser.add_argument(
+        "--key",
+        type=str,
+        default=None,
+        help="Kunci enkripsi SQLCipher 64 karakter hex (opsional jika SPJ_DATABASE_KEY sudah diset).",
+    )
     return parser.parse_args()
 
 
@@ -89,10 +95,13 @@ def total_monthly_volume(raw_volumes) -> float:
 
 def main():
     args = parse_args()
+    if args.key:
+        os.environ["SPJ_DATABASE_KEY"] = args.key.strip()
     try:
         from dotenv import load_dotenv
 
         load_dotenv(BACKEND_DIR / ".env")
+        load_dotenv(BACKEND_DIR.parent / ".env")
     except ImportError:
         pass
 

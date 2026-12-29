@@ -18,7 +18,7 @@ import traceback
 import uuid
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -4297,6 +4297,101 @@ async def get_fiscal_contexts(db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _normalize_rkas_sync_text(value: Optional[str]) -> str:
+    return str(value or "").strip().lower()
+
+
+async def _reconcile_removed_draft_items_on_sync(
+    db: AsyncSession,
+    context_id: int,
+    unique_items: dict,
+    sync_time: datetime,
+) -> None:
+    arkas_by_id = {}
+    for (item_id, month), item in unique_items.items():
+        entry = arkas_by_id.get(item_id)
+        if entry is None:
+            entry = {
+                "item_id": item_id,
+                "id_barang": _normalize_rkas_sync_text(item.id_barang),
+                "activity_name": _normalize_rkas_sync_text(item.activity_name),
+                "account_code": _normalize_rkas_sync_text(item.account_code),
+                "description": _normalize_rkas_sync_text(item.description),
+                "unit": _normalize_rkas_sync_text(item.unit),
+                "unit_price": float(item.unit_price or 0),
+                "monthly_volumes": [0.0] * 12,
+            }
+            arkas_by_id[item_id] = entry
+        if 1 <= month <= 12:
+            entry["monthly_volumes"][month - 1] = float(item.volume or 0)
+
+    drafts = (
+        await db.execute(
+            select(DraftRkasItem)
+            .where(DraftRkasItem.rkas_anggaran_id == context_id)
+            .order_by(DraftRkasItem.id)
+        )
+    ).scalars().all()
+    if not any(d.is_removed for d in drafts):
+        return
+
+    active_source_ids = {
+        str(d.source_item_id or "").strip()
+        for d in drafts
+        if not d.is_removed and str(d.source_item_id or "").strip()
+    }
+    ids_to_delete = []
+    for draft in drafts:
+        if not draft.is_removed:
+            continue
+        source_id = str(draft.source_item_id or "").strip()
+        matched = arkas_by_id.get(source_id) if source_id else None
+        if matched is None:
+            snap = draft.source_snapshot or {}
+            d_act = _normalize_rkas_sync_text(draft.activity_name)
+            d_acc = _normalize_rkas_sync_text(snap.get("account_code"))
+            d_unit = _normalize_rkas_sync_text(draft.unit or snap.get("unit"))
+            d_id_barang = _normalize_rkas_sync_text(snap.get("id_barang"))
+            d_names = {
+                n
+                for n in (
+                    _normalize_rkas_sync_text(snap.get("source_description")),
+                    _normalize_rkas_sync_text(snap.get("item_name")),
+                    _normalize_rkas_sync_text(snap.get("display_item_name")),
+                )
+                if n
+            }
+            d_price = float(draft.unit_price or 0)
+            candidates = [
+                entry
+                for entry in arkas_by_id.values()
+                if entry["activity_name"] == d_act
+                and entry["account_code"] == d_acc
+                and entry["unit"] == d_unit
+                and entry["unit_price"] == d_price
+                and (
+                    (d_id_barang and entry["id_barang"] == d_id_barang)
+                    or (entry["description"] in d_names)
+                )
+            ]
+            if len(candidates) == 1:
+                matched = candidates[0]
+        if matched is not None and matched["item_id"] not in active_source_ids:
+            draft.is_removed = False
+            draft.source_item_id = matched["item_id"]
+            draft.monthly_volumes = list(matched["monthly_volumes"])
+            draft.unit_price = matched["unit_price"]
+            draft.updated_at = sync_time
+            active_source_ids.add(matched["item_id"])
+        else:
+            ids_to_delete.append(draft.id)
+
+    if ids_to_delete:
+        await db.execute(
+            delete(DraftRkasItem).where(DraftRkasItem.id.in_(ids_to_delete))
+        )
+
+
 @api_router.post("/rkas/sync")
 async def sync_rkas_data(
     request: RkasSyncRequest,
@@ -4372,12 +4467,16 @@ async def sync_rkas_data(
                 await db.execute(
                     delete(RkasItem).where(RkasItem.rkas_anggaran_id == context.id)
                 )
+                sync_time = datetime.utcnow()
+                await _reconcile_removed_draft_items_on_sync(
+                    db, context.id, unique_items, sync_time
+                )
 
             context.source_fund_name = incoming.source_fund_name.strip()
             context.revision = incoming.revision
             context.pagu = incoming.pagu
             context.is_active = incoming.is_active
-            context.synced_at = datetime.utcnow()
+            context.synced_at = datetime.utcnow() + timedelta(microseconds=1000)
             db.add_all([
                 RkasItem(
                     rkas_anggaran_id=context.id,

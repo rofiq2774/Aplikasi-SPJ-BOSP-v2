@@ -469,3 +469,34 @@ export function draftRkasSourceItemKey(item) {
     Number(item.annual_amount) || 0,
   ]);
 }
+
+export function selectActiveDraftRowForBase(
+  base,
+  savedDraftRows,
+  normalizeNumber = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  },
+) {
+  const sourceId = String(base?.item_id || "").trim();
+  const matchingRows = (savedDraftRows || []).filter(
+    (row) =>
+      !row?.is_removed &&
+      !row?._removed &&
+      sourceId &&
+      String(row.source_item_id || "").trim() === sourceId,
+  );
+  const savedRow =
+    matchingRows.find(
+      (row) => normalizeNumber(row.unit_price) === normalizeNumber(base.unit_price),
+    ) ||
+    matchingRows.find(
+      (row) =>
+        row.source_snapshot?.unit_price !== null &&
+        row.source_snapshot?.unit_price !== undefined &&
+        normalizeNumber(row.unit_price) ===
+          normalizeNumber(row.source_snapshot.unit_price),
+    ) ||
+    matchingRows[0];
+  return { matchingRows, savedRow };
+}

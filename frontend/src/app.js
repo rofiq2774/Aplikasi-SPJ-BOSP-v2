@@ -40,6 +40,7 @@ import {
   hasDraftRkasPriceChange,
   replaceDraftRkasReferenceScope,
   reconcileDeletedDraftRkasItemsAfterSync,
+  selectActiveDraftRowForBase,
   sortDraftRkasBarangReferences,
 } from "./rkasDraftItems.mjs";
 import {
@@ -2337,26 +2338,11 @@ async function loadDraftRkas({ refreshBku = false, syncContext = null } = {}) {
     );
     const plannedBaseItems = sourceRkasBaseItems.map((base) => {
       const sourceId = String(base.item_id || "").trim();
-      const matchingRows = savedDraftRows.filter(
-        (row) =>
-          sourceId &&
-          String(row.source_item_id || "").trim() === sourceId,
+      const { matchingRows, savedRow } = selectActiveDraftRowForBase(
+        base,
+        savedDraftRows,
+        normalizeDraftRkasNumber,
       );
-      const savedRow =
-        matchingRows.find(
-          (row) =>
-            normalizeDraftRkasNumber(row.unit_price) ===
-            normalizeDraftRkasNumber(base.unit_price),
-        ) ||
-        matchingRows.find(
-          (row) =>
-            row.source_snapshot?.unit_price !== null &&
-            row.source_snapshot?.unit_price !== undefined &&
-            normalizeDraftRkasNumber(row.unit_price) ===
-              normalizeDraftRkasNumber(row.source_snapshot.unit_price),
-        ) ||
-        matchingRows.find((row) => !row.is_removed) ||
-        matchingRows[0];
       if (!savedRow) return base;
 
       const initialBase = initialBaseById.get(sourceId);

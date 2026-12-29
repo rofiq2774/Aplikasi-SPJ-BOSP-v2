@@ -19,6 +19,7 @@ import {
   hasDraftRkasDuplicate,
   replaceDraftRkasReferenceScope,
   reconcileDeletedDraftRkasItemsAfterSync,
+  selectActiveDraftRowForBase,
   sortDraftRkasBarangReferences,
 } from "../src/rkasDraftItems.mjs";
 
@@ -924,4 +925,78 @@ test("drops a removed draft row when its RKAS source no longer exists", () => {
   assert.equal(result.removedCount, 1);
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].is_removed, false);
+});
+
+test("ignores removed draft rows when building planned base items so sync restores original volumes", () => {
+  const sourceBase = {
+    item_id: "item-removed-restore",
+    unit_price: 50000,
+    monthly_volumes: [2, 0, 3, ...Array(9).fill(0)],
+  };
+  const savedDraftRows = [
+    {
+      source_item_id: "item-removed-restore",
+      unit_price: 50000,
+      monthly_volumes: Array(12).fill(0),
+      is_removed: true,
+    },
+  ];
+
+  const { matchingRows, savedRow } = selectActiveDraftRowForBase(
+    sourceBase,
+    savedDraftRows,
+  );
+  assert.equal(matchingRows.length, 0);
+  assert.equal(savedRow, undefined);
+
+  const plannedBase = savedRow
+    ? { ...sourceBase, monthly_volumes: savedRow.monthly_volumes }
+    : sourceBase;
+  const reconciled = reconcileDeletedDraftRkasItemsAfterSync(
+    savedDraftRows,
+    (item) => (item.source_item_id === plannedBase.item_id ? plannedBase : null),
+  );
+  const merged = appendMissingDraftRkasBaseItems(
+    reconciled.items,
+    [plannedBase],
+    (item) => (item.source_item_id === plannedBase.item_id ? plannedBase : null),
+    (missingItems) =>
+      missingItems.map((base) => ({
+        source_item_id: base.item_id,
+        unit_price: base.unit_price,
+        monthly_volumes: [...base.monthly_volumes],
+        is_removed: false,
+      })),
+  );
+
+  assert.equal(reconciled.removedCount, 1);
+  assert.equal(merged.addedCount, 1);
+  assert.deepEqual(merged.items[0].monthly_volumes, [2, 0, 3, ...Array(9).fill(0)]);
+});
+
+test("selectActiveDraftRowForBase prefers active row over removed row", () => {
+  const sourceBase = {
+    item_id: "item-mixed",
+    unit_price: 25000,
+    monthly_volumes: [4, ...Array(11).fill(0)],
+  };
+  const removedRow = {
+    source_item_id: "item-mixed",
+    unit_price: 25000,
+    monthly_volumes: Array(12).fill(0),
+    is_removed: true,
+  };
+  const activeRow = {
+    source_item_id: "item-mixed",
+    unit_price: 25000,
+    monthly_volumes: [2, ...Array(11).fill(0)],
+    is_removed: false,
+  };
+
+  const { matchingRows, savedRow } = selectActiveDraftRowForBase(sourceBase, [
+    removedRow,
+    activeRow,
+  ]);
+  assert.equal(matchingRows.length, 1);
+  assert.equal(savedRow, activeRow);
 });

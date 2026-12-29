@@ -1288,3 +1288,21 @@ Catatan bersifat append-only. Waktu menggunakan zona lokal `Asia/Jakarta` (UTC+0
   3. Saat `loadDraftRkas()` membangun `plannedBaseItems` (`frontend/src/app.js:2338-2436`), `savedRow` tetap dipilih meskipun `savedRow.is_removed === true`, sehingga `base.monthly_volumes` dari sumber ARKAS ditimpa menjadi `[0, ..., 0]` pada `draftRkasBaseItems`. Akibatnya, saat `reconcileDeletedDraftRkasItemsAfterSync` (`frontend/src/rkasDraftItems.mjs:358-405`) menghapus penanda `is_removed` dan `appendMissingDraftRkasBaseItems` (`frontend/src/rkasDraftItems.mjs:1-18`) membuat ulang baris dari `draftRkasBaseItems`, baris yang dipulihkan memiliki volume bulanan `0` semua, bukan volume asli dari ARKAS.
 - **Validasi:** Tidak ada perubahan kode aplikasi; verifikasi dilakukan dengan membaca implementasi terkait pada `frontend/src/app.js`, `frontend/src/rkasDraftItems.mjs`, dan `backend/main.py`.
 - **Status:** BERHASIL.
+
+## 2026-12-29 16:20:20 +07:00
+
+- **Jenis pekerjaan:** Perbaikan bug pemulihan baris Draft RKAS saat sinkronisasi dan pembuatan skrip pembersihan database.
+- **Skill relevan:** Tidak ada skill di `skills/` yang relevan dengan alur bisnis sinkronisasi Draft RKAS.
+- **File terdampak:**
+  - `frontend/src/rkasDraftItems.mjs:473-502` — menambahkan `selectActiveDraftRowForBase` yang mengecualikan baris `is_removed` dan `_removed` saat mencocokkan baris tersimpan dengan item sumber RKAS.
+  - `frontend/src/app.js:43,2341-2345` — menggunakan `selectActiveDraftRowForBase` pada penyusunan `plannedBaseItems` di `loadDraftRkas()` agar baris yang sudah dihapus tidak menimpa `monthly_volumes` sumber ARKAS menjadi nol.
+  - `frontend/tests/rkasDraftItems.test.mjs:22,929-993` — menambahkan 2 tes regresi untuk memastikan baris `is_removed` diabaikan saat membangun `plannedBaseItems` sehingga pemulihan pasca-sinkron mengembalikan volume asli ARKAS, serta preferensi terhadap baris aktif.
+  - `backend/cleanup_buggy_draft_rkas.py:1-162` — membuat skrip pembersihan baris `draft_rkas_item` yang memiliki `is_removed = 1` atau baris sumber (`source_item_id` terisi) dengan total volume bulanan `0`, lengkap dengan mode dry-run default, `--installed`, `--only-removed`, `--apply`, dan backup otomatis.
+  - `logs/agent-work-log.md` — menambahkan catatan pekerjaan ini.
+- **Validasi:**
+  - `node --check frontend/src/app.js` lulus.
+  - `node --test frontend/tests/rkasDraftItems.test.mjs` lulus 28 dari 28 tes.
+  - `python -m py_compile backend/cleanup_buggy_draft_rkas.py` lulus; uji eksekusi pada database SQLite terisolasi di direktori scratch berhasil membuat backup dan menghapus hanya 2 baris target (`is_removed=1` dan `source_volume=0`) tanpa menyentuh baris aktif maupun baris kustom.
+  - `npm --prefix frontend run build` berhasil (7.67s, peringatan ukuran chunk Vite > 500 kB yang sudah ada).
+  - `git diff --check` lulus.
+- **Status:** BERHASIL.
